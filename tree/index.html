@@ -572,6 +572,26 @@ body.inpage #snow{z-index:22}
 .bback .bkt{font-size:9px;letter-spacing:.36em;color:#a7adb5;font-family:"Cormorant Garamond",var(--serif);border-bottom:.5px dashed #d8dce2;padding-bottom:7px}
 .bback p{font-size:13.5px;line-height:1.85;letter-spacing:.06em}
 .bback .bks{text-align:right;font-size:13px;letter-spacing:.3em;color:#8d95a3}
+/* ID photo */
+.bb{gap:14px;padding:14px 2px 10px;align-items:stretch}
+.idph{position:relative;flex:none;width:92px;align-self:center;padding:3px;border-radius:3px;
+  background:linear-gradient(145deg,#fbfcfd,#d9dde3 45%,#f3f4f6 60%,#bfc4cc);box-shadow:0 .5px 0 #fff,0 1px 3px rgba(60,65,75,.22),inset 0 0 0 .5px rgba(130,136,146,.55)}
+.idin{position:relative;aspect-ratio:3/4;overflow:hidden;border-radius:1.5px;background:#e6ebf1}
+.idin img{display:block;width:100%;height:100%;object-fit:cover}
+.idin::after{content:"";position:absolute;inset:0;box-shadow:inset 0 0 0 .5px rgba(70,76,86,.35),inset 0 1px 4px rgba(40,45,55,.28);pointer-events:none}
+.idin .sheen{position:absolute;inset:-20% -60%;background:linear-gradient(115deg,transparent 40%,rgba(255,255,255,.34) 48%,rgba(255,255,255,.08) 53%,transparent 60%);
+  transform:translateX(-60%);animation:idsheen 5.5s var(--soft,ease) infinite;pointer-events:none;mix-blend-mode:screen}
+@keyframes idsheen{0%,55%{transform:translateX(-60%)}85%,100%{transform:translateX(60%)}}
+.iseal{position:absolute;right:-13px;bottom:-11px;width:40px;height:40px;color:rgba(120,126,136,.55);transform:rotate(-14deg);
+  filter:drop-shadow(.5px .5px 0 rgba(255,255,255,.9)) drop-shadow(-.4px -.4px 0 rgba(0,0,0,.18));pointer-events:none}
+.bb dl{gap:5px;justify-content:center;min-width:0}
+.bb dl div{gap:10px;padding-bottom:3px}
+.bb dt{font-size:9.5px;letter-spacing:.22em}
+.bb dd{font-size:13px;letter-spacing:.1em;white-space:nowrap}
+.bb dd.nm{font-size:21px;letter-spacing:.28em}
+.bb dd.no{font-family:"Cormorant Garamond",var(--serif);font-size:14.5px;letter-spacing:.14em;font-weight:600}
+@media (max-width:370px){.idph{width:84px}.bb{gap:12px}.bb dd{font-size:12.5px;letter-spacing:.06em}.bb dd.nm{font-size:19px}.bb dt{letter-spacing:.16em}}
+@media (prefers-reduced-motion:reduce){.idin .sheen{animation:none;opacity:0}}
 </style>
 </head>
 <body>
@@ -898,15 +918,16 @@ body.inpage #snow{z-index:22}
       <div class="badge" id="tag"><div class="bfront">
         <div class="bh"><span class="emb"><svg viewBox="0 0 28 28" width="20" height="20" fill="none" stroke="#7d838c" stroke-width=".8" stroke-linejoin="round" stroke-linecap="round"><path d="M14 2.6 L23.4 6 V13 C23.4 19 19.4 23.2 14 25.4 C8.6 23.2 4.6 19 4.6 13 V6 Z"/><path d="M14 4.6 L21.6 7.4 V13 C21.6 18 18.4 21.6 14 23.4 C9.6 21.6 6.4 18 6.4 13 V7.4 Z" stroke-width=".45" opacity=".7"/><path d="M8.8 15.6 C11 14.6 12.8 14.8 14 15.8 C15.2 14.8 17 14.6 19.2 15.6 V10.6 C17 9.6 15.2 9.8 14 10.8 C12.8 9.8 11 9.6 8.8 10.6 Z"/><path d="M14 10.8 V15.8"/><path d="M14 6.6 l.6 1.3 1.4.1 -1.1.9 .4 1.3 -1.3-.8 -1.3.8 .4-1.3 -1.1-.9 1.4-.1z" fill="#b99257" stroke="none"/><path d="M9.6 18.6 Q14 20.4 18.4 18.6" stroke-width=".5"/></svg></span><div><b>京 治 一 中</b><small>JINGZHI No.1 HIGH SCHOOL</small></div></div>
         <div class="bb">
-          <div class="photo"><svg viewBox="0 0 60 78"><circle cx="30" cy="28" r="12" fill="#d6dae0"/><path d="M8 78 C 8 56, 18 46, 30 46 C 42 46, 52 56, 52 78 Z" fill="#d6dae0"/></svg></div>
+          <div class="idph"><div class="idin"><img src="idphoto.jpg" alt="迟宵 证件照" width="600" height="800" decoding="async"><i class="sheen"></i></div><svg class="iseal" viewBox="0 0 60 60" aria-hidden="true"><defs><path id="sealArc" d="M30 30 m-21 0 a21 21 0 1 1 42 0 a21 21 0 1 1 -42 0"/></defs><circle cx="30" cy="30" r="27" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="30" cy="30" r="24.6" fill="none" stroke="currentColor" stroke-width=".5"/><circle cx="30" cy="30" r="15" fill="none" stroke="currentColor" stroke-width=".5"/><text font-size="6.4" letter-spacing="1.6" fill="currentColor" font-weight="600"><textPath href="#sealArc" startOffset="2%">京治第一中学 · 学籍专用 ·</textPath></text><path d="M30 20.5 L37 23 V28.4 C37 33 34 36.2 30 37.8 C26 36.2 23 33 23 28.4 V23 Z" fill="none" stroke="currentColor" stroke-width=".8"/><path d="M30 24.6 l.7 1.5 1.6.1 -1.2 1 .4 1.6 -1.5-.9 -1.5.9 .4-1.6 -1.2-1 1.6-.1z" fill="currentColor"/></svg></div>
           <dl>
             <div><dt>姓名</dt><dd class="nm">迟宵</dd></div>
             <div><dt>班级</dt><dd>高二(1)班</dd></div>
+            <div><dt>学号</dt><dd class="no">2009011</dd></div>
             <div><dt>身高</dt><dd>187cm</dd></div>
             <div><dt>职务</dt><dd>篮球队队长</dd></div>
           </dl>
         </div>
-        <div class="bf"><span>No. 2009011</span><span class="ser">JZ·2026·Ⅱ-01·0187</span><span>学生证</span></div>
+        <div class="bf"><span>STUDENT ID</span><span class="ser">JZ·2026·Ⅱ-01·0187</span><span>学生证</span></div>
       </div><div class="bback"><div class="bkt">REVERSE · 背面</div><p>如果你捡到了这张学生证，请还给高二(1)班的迟宵。</p><p>……如果捡到它的人是你，那就不用还了。<br>连它的主人一起，都归你。</p><div class="bks">— 迟宵</div></div>
       </div>
     </div>
