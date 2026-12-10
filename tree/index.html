@@ -248,14 +248,18 @@ canvas{display:block}
 .notes{height:22px;font-size:13px;letter-spacing:.3em;color:var(--gold3);text-align:center}
 
 /* cat */
-#catbox{position:relative;width:min(88vw,330px);height:240px;touch-action:none;cursor:pointer}
-#catbox svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;transition:opacity .5s,transform .9s var(--ease)}
-#catB{opacity:0;transform:rotate(-25deg) scale(.9)}
-#catbox.rolled #catA{opacity:0;transform:rotate(30deg) scale(.9)}
-#catbox.rolled #catB{opacity:1;transform:none}
-#catbox.purr svg{animation:purr .12s linear 10}
-@keyframes purr{50%{transform:translate(.6px,-.4px)}}
-#catbox.rolled.purr #catB{animation:purr .12s linear 10}
+#catbox{position:relative;width:min(88vw,340px);aspect-ratio:780/391;touch-action:none;cursor:pointer;margin:10px 0 6px}
+#catbox .cshadow{position:absolute;left:4%;right:6%;bottom:-5%;height:16%;border-radius:50%;
+  background:radial-gradient(closest-side,rgba(96,90,84,.32),rgba(120,114,108,.12) 60%,transparent);filter:blur(3px);animation:cshadow 4.2s ease-in-out infinite}
+#catbox .cbody{position:absolute;inset:0;transform-origin:50% 100%;animation:breathe 4.2s ease-in-out infinite;transition:transform .9s var(--ease)}
+#catbox img{width:100%;height:100%;display:block;pointer-events:none;-webkit-user-drag:none;
+  filter:drop-shadow(0 10px 14px rgba(90,82,74,.14));transition:filter .6s}
+@keyframes breathe{0%,100%{transform:scale(1,1)}50%{transform:scale(1.012,1.028)}}
+@keyframes cshadow{0%,100%{transform:scaleX(1);opacity:1}50%{transform:scaleX(1.02);opacity:.88}}
+#catbox.purr .cbody{animation:purr .12s linear 10}
+@keyframes purr{0%,100%{transform:translate(0,0)}50%{transform:translate(.7px,-.5px) scale(1.006)}}
+#catbox.rolled .cbody{animation:breathe 2.6s ease-in-out infinite}
+#catbox.rolled img{filter:drop-shadow(0 0 18px rgba(255,236,214,.7)) drop-shadow(0 10px 14px rgba(90,82,74,.16))}
 .zz{position:absolute;font-size:16px;color:var(--gold3);font-style:italic;animation:zz 2.6s ease-in-out infinite;pointer-events:none}
 @keyframes zz{0%{transform:translate(0,0);opacity:0}30%{opacity:1}100%{transform:translate(20px,-40px);opacity:0}}
 #catbox.rolled .zz{display:none}
@@ -464,7 +468,6 @@ body.inpage #snow{z-index:22}
 .bb dd{font-size:13.5px;letter-spacing:.12em}
 .bf{align-items:center;font-size:8.5px;letter-spacing:.24em;border-top:.5px solid #e4e6ea;font-family:"Cormorant Garamond",var(--serif)}
 .bf .ser{font-size:7px;letter-spacing:.16em;color:#b9bec5}
-#catbox svg>ellipse:first-of-type{fill:rgba(80,70,60,.12);filter:blur(2px)}
 @media (max-width:370px){.pin{padding-left:calc(var(--sl) + 14px);padding-right:calc(var(--sr) + 14px);gap:16px}.bb{gap:12px}.bb dd.nm{font-size:20px}.letter{padding:28px 22px 24px}.quote{font-size:14px}}
 </style>
 </head>
@@ -729,41 +732,9 @@ body.inpage #snow{z-index:22}
   <div class="ph"><h2>小猫</h2><p>Sleeping Kitten</p></div>
   <div class="pin">
     <div id="catbox">
-      <svg id="catA" viewBox="0 0 300 220">
-        <ellipse cx="150" cy="200" rx="118" ry="10" fill="rgba(0,0,0,.25)"/>
-        <path d="M60 170 C 40 120, 110 70, 180 78 C 250 86, 268 150, 240 182 C 210 205, 90 205, 60 170 Z" fill="url(#silverG)" stroke="#c9ced8"/>
-        <path d="M236 178 C 270 168, 270 130, 250 118 C 262 140, 252 160, 226 170" fill="#eef1f5" stroke="#c9ced8"/>
-        <path d="M110 190 C 150 200, 210 196, 238 180 C 220 200, 140 206, 110 190 Z" fill="#e1e5ec"/>
-        <g id="cHead">
-          <path d="M44 150 C 40 112, 64 92, 96 94 C 130 96, 146 122, 140 150 C 134 178, 52 182, 44 150 Z" fill="url(#silverG)" stroke="#c9ced8"/>
-          <path d="M54 112 L 52 78 L 80 98 Z" fill="#f5f7fa" stroke="#c9ced8"/><path d="M58 106 L 57 88 L 72 99Z" fill="#f3d3cf"/>
-          <path d="M110 98 L 134 72 L 136 110 Z" fill="#f5f7fa" stroke="#c9ced8"/><path d="M116 100 L 131 84 L 131 104Z" fill="#f3d3cf"/>
-          <path d="M66 138 q9 7 18 0" stroke="#5a5048" stroke-width="2.2" fill="none" stroke-linecap="round"/>
-          <path d="M102 138 q9 7 18 0" stroke="#5a5048" stroke-width="2.2" fill="none" stroke-linecap="round"/>
-          <path d="M90 150 l4 4 4 -4z" fill="#e8a39b"/>
-          <ellipse cx="66" cy="152" rx="7" ry="4" fill="#f4c9c2" opacity=".7"/><ellipse cx="122" cy="152" rx="7" ry="4" fill="#f4c9c2" opacity=".7"/>
-          <path d="M46 150 L 22 146 M 48 158 L 24 162 M 140 150 L 164 144 M 140 158 L 162 162" stroke="#b9bfc9" stroke-width="1.2"/>
-        </g>
-        <path d="M100 178 C 110 186, 130 186, 136 178" stroke="#c9ced8" fill="#f5f7fa"/>
-      </svg>
-      <svg id="catB" viewBox="0 0 300 220">
-        <ellipse cx="150" cy="200" rx="118" ry="10" fill="rgba(0,0,0,.25)"/>
-        <path d="M250 150 C 280 140, 286 110, 270 96" stroke="#e6e9ef" stroke-width="12" fill="none" stroke-linecap="round"/>
-        <rect x="118" y="78" width="20" height="44" rx="10" fill="#f5f7fa" stroke="#c9ced8"/><rect x="150" y="70" width="20" height="50" rx="10" fill="#f5f7fa" stroke="#c9ced8"/>
-        <rect x="196" y="78" width="20" height="44" rx="10" fill="#f5f7fa" stroke="#c9ced8"/><rect x="226" y="86" width="20" height="40" rx="10" fill="#f5f7fa" stroke="#c9ced8"/>
-        <g fill="#f3d3cf"><circle cx="128" cy="84" r="4"/><circle cx="160" cy="76" r="4"/><circle cx="206" cy="84" r="4"/><circle cx="236" cy="92" r="4"/></g>
-        <path d="M100 160 C 96 120, 160 104, 210 110 C 262 116, 272 160, 250 180 C 220 200, 120 200, 100 160 Z" fill="url(#silverG)" stroke="#c9ced8"/>
-        <ellipse cx="180" cy="152" rx="52" ry="24" fill="#fff6f3"/>
-        <g>
-          <path d="M30 156 C 26 122, 50 104, 80 106 C 112 108, 126 132, 120 158 C 114 184, 36 186, 30 156 Z" fill="url(#silverG)" stroke="#c9ced8"/>
-          <path d="M40 122 L 32 88 L 64 108 Z" fill="#f5f7fa" stroke="#c9ced8"/><path d="M92 108 L 114 82 L 118 122 Z" fill="#f5f7fa" stroke="#c9ced8"/>
-          <path d="M52 140 l8 -6 l8 6" stroke="#5a5048" stroke-width="2.2" fill="none" stroke-linecap="round"/>
-          <path d="M84 140 l8 -6 l8 6" stroke="#5a5048" stroke-width="2.2" fill="none" stroke-linecap="round"/>
-          <path d="M72 152 l4 4 4 -4z" fill="#e8a39b"/><path d="M68 160 q8 8 16 0" stroke="#5a5048" stroke-width="1.8" fill="none"/>
-          <ellipse cx="50" cy="156" rx="7" ry="4" fill="#f4c9c2" opacity=".8"/><ellipse cx="104" cy="156" rx="7" ry="4" fill="#f4c9c2" opacity=".8"/>
-        </g>
-      </svg>
-      <span class="zz" style="left:22%;top:18%">z z</span>
+      <div class="cshadow"></div>
+      <div class="cbody"><img id="catImg" src="cat.png" alt="小猫" draggable="false"></div>
+      <span class="zz" style="left:70%;top:-6%">z z</span>
     </div>
     <div class="card quote" id="cText">它睡觉的样子，和你有一点像。……别告诉它我这么说。<span class="who">— 迟宵</span></div>
     <p class="tip">轻轻拍拍它的小脑袋</p>
@@ -1188,12 +1159,14 @@ function buildArt(){
     add(`M ${P(384,939)} L ${P(386,984)} M ${P(440,947)} L ${P(442,990)} M ${P(506,934)} L ${P(507,978)} M ${P(376,986)} L ${P(394,986)} M ${P(432,992)} L ${P(450,992)}`,t+0.55,0.25,3,'','orn');
     occ(t,`<polygon points="364,914 418,898 500,834 530,904 516,936 462,958 364,946"/>`);
   }
-  // sleeping cat
+  // sleeping cat (curled kitten, head resting on its paws, tail wrapped round)
   { const t=nx();
-    add(`M ${P(698,878)} C ${P(690,862)} ${P(696,846)} ${P(702,834)} L ${P(716,848)} C ${P(724,846)} ${P(734,846)} ${P(742,850)} L ${P(756,836)} C ${P(762,852)} ${P(762,866)} ${P(756,880)} C ${P(748,896)} ${P(708,898)} ${P(698,878)} Z`,t,0.5,3.6,'','orn');
-    add(`M ${P(756,858)} C ${P(790,836)} ${P(834,850)} ${P(836,892)} C ${P(838,926)} ${P(790,934)} ${P(730,906)} M ${P(836,896)} C ${P(850,930)} ${P(806,948)} ${P(744,940)} C ${P(720,936)} ${P(716,922)} ${P(732,918)}`,t+0.3,0.6,3.6,'','orn');
-    add(`M ${P(708,868)} q 7 5 14 0 M ${P(730,868)} q 7 5 14 0 M ${P(724,878)} l 2 3 l 2 -3`,t+0.75,0.2,2.2,'','orn');
-    occ(t,`<ellipse cx="766" cy="886" rx="80" ry="58"/>`);
+    add(`M ${P(786,853)} C ${P(762,834)} ${P(714,834)} ${P(694,858)} C ${P(676,880)} ${P(680,914)} ${P(704,930)} C ${P(726,942)} ${P(768,944)} ${P(794,920)}`,t,0.55,3.4,'','orn');
+    add(`M ${P(775,884)} C ${P(772,868)} ${P(779,858)} ${P(786,853)} L ${P(787,836)} L ${P(801,848)} C ${P(811,845)} ${P(821,847)} ${P(828,851)} L ${P(842,842)} L ${P(839,862)} C ${P(847,874)} ${P(847,893)} ${P(839,905)} C ${P(830,918)} ${P(806,922)} ${P(791,914)} C ${P(781,908)} ${P(776,897)} ${P(775,884)} Z`,t+0.25,0.55,3.4,'','orn');
+    add(`M ${P(702,924)} C ${P(716,948)} ${P(774,954)} ${P(810,942)} C ${P(830,936)} ${P(842,926)} ${P(836,918)} C ${P(830,912)} ${P(818,915)} ${P(813,921)}`,t+0.5,0.45,3,'','orn');
+    add(`M ${P(790,914)} q 9 -8 19 -1 M ${P(806,919)} q 10 -6 19 1 M ${P(712,912)} C ${P(706,890)} ${P(724,872)} ${P(748,878)} M ${P(791,842)} L ${P(796,850)} M ${P(836,850)} L ${P(831,857)}`,t+0.75,0.3,2.2,'','orn');
+    add(`M ${P(795,880)} q 6 4 12 0 M ${P(816,880)} q 6 4 12 0 M ${P(809,889)} l 2.5 3 l 2.5 -3`,t+0.9,0.2,2.2,'','orn');
+    occ(t,`<ellipse cx="764" cy="890" rx="86" ry="64"/>`);
   }
   // pocket watch
   { const t=nx(), cx=907, cy=1048;
@@ -1526,7 +1499,7 @@ function heart(x,y){ const h=document.createElement('div'); h.className='heart';
 (function(){
   const box=$('#catbox'); let pats=0, busy=false;
   const lines=['它睡觉的样子，和你有一点像。……别告诉它我这么说。','它在呼噜了。我喜欢这个声音，听着就很安心。','再摸一下……它好像要醒了。',
-    '它翻过来露肚皮了。被一只小猫信任，是很幸福的事。<br>……你也可以这样信任我。','嘘，它又睡着了。我们小声一点。'];
+    '它把小脸埋进爪子里，睡得更沉了。被一只小猫信任，是很幸福的事。<br>……你也可以这样信任我。','嘘，它又睡着了。我们小声一点。'];
   function say(i){ $('#cText').innerHTML=lines[i]+'<span class="who">— 迟宵</span>'; }
   box.addEventListener('click',e=>{ e.stopPropagation(); ac(); purr(); burst(e.clientX,e.clientY,8); heart(e.clientX,e.clientY-10);
     box.classList.remove('purr'); void box.offsetWidth; box.classList.add('purr'); pats++;
