@@ -317,6 +317,17 @@ canvas{display:block}
 #music{top:calc(var(--st) + 12px);right:calc(var(--sr) + 14px)}
 body.inpage #music{background:rgba(255,255,255,.6);border-color:rgba(255,255,255,.95);box-shadow:0 0 0 .5px var(--hair),0 6px 18px rgba(90,80,65,.12),inset 0 .5px 0 #fff}
 body.inpage #music svg{stroke:#9a7a48}
+#snowBtn{top:calc(var(--st) + 12px);right:calc(var(--sr) + 62px);opacity:0;pointer-events:none;z-index:41}
+#snowBtn.show{opacity:1;pointer-events:auto}
+#snowBtn .fl{transition:opacity .4s var(--soft)}
+#snowBtn .x{opacity:0;transition:opacity .4s var(--soft)}
+#snowBtn.off .x{opacity:1}
+#snowBtn.off .fl{opacity:.3}
+body.inpage #snowBtn{background:rgba(255,255,255,.6);border-color:rgba(255,255,255,.95);box-shadow:0 0 0 .5px var(--hair),0 6px 18px rgba(90,80,65,.12),inset 0 .5px 0 #fff}
+body.inpage #snowBtn svg{stroke:#9a7a48}
+#snow{transition:opacity .7s var(--soft)}
+@media (max-width:440px){.ph p.long{letter-spacing:.34em;padding-left:.34em}.ph p.long::before,.ph p.long::after{display:none}}
+body.nosnow #snow{opacity:0}
 #hint{font-size:12px;letter-spacing:.3em;padding:9px 20px 9px 23px;border:.5px solid rgba(255,255,255,.3);
   box-shadow:0 10px 30px rgba(0,0,0,.25),inset 0 .5px 0 rgba(255,255,255,.25);transition:opacity 1s var(--soft)}
 #hint small{font-size:9.5px;letter-spacing:.34em;font-family:"Cormorant Garamond",var(--serif)}
@@ -460,6 +471,9 @@ body.inpage #snow{z-index:22}
 <div id="hint"><span id="hintT">点一点发光的小物件</span><small id="hintS">drag sideways to look around</small></div>
 <button id="music" class="round off" aria-label="音乐">
   <svg viewBox="0 0 24 24" fill="none" stroke="#f6e7c6" stroke-width="1.6" stroke-linecap="round"><path class="wave" d="M9 18V6l10-2v12"/><circle class="wave" cx="6.5" cy="18" r="2.5"/><circle class="wave" cx="16.5" cy="16" r="2.5"/><path class="x" d="M3 3l18 18"/></svg>
+</button>
+<button id="snowBtn" class="round" aria-label="下雪">
+  <svg viewBox="0 0 24 24" fill="none" stroke="#f6e7c6" stroke-width="1.6" stroke-linecap="round"><g class="fl"><path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9"/><path d="M9.5 4.5L12 6.5l2.5-2M9.5 19.5L12 17.5l2.5 2M4.6 10.6l3-.6-1-3M19.4 13.4l-3 .6 1 3M4.6 13.4l3 .6-1 3M19.4 10.6l-3-.6 1-3"/></g><path class="x" d="M3 3l18 18"/></svg>
 </button>
 
 <!-- ================= SPLASH ================= -->
@@ -903,7 +917,10 @@ function mkFlake(top,fast){ const z=Math.random(); return {x:Math.random()*inner
 function initSnow(){ const n=Math.round(clamp(innerWidth*innerHeight/5200,50,140)); flakes=[]; for(let i=0;i<n;i++) flakes.push(mkFlake(true)); }
 initSnow();
 let lastS=performance.now();
+let snowOn=true, snowRun=false, snowOffT=null;
+try{ if(localStorage.getItem('tree_snow')==='0') snowOn=false; }catch(e){}
 function snowLoop(now){
+  if(!snowRun) return;
   const dt=Math.min(.05,(now-lastS)/1000); lastS=now;
   sx.clearRect(0,0,innerWidth,innerHeight);
   if(blizzard>0){ for(let i=0;i<14;i++) flakes.push(mkFlake(false,true)); blizzard-=dt; }
@@ -915,7 +932,17 @@ function snowLoop(now){
   }
   sx.globalAlpha=1; requestAnimationFrame(snowLoop);
 }
-requestAnimationFrame(snowLoop);
+function startSnow(){ if(snowRun) return; snowRun=true; lastS=performance.now(); requestAnimationFrame(snowLoop); }
+function setSnow(on){
+  snowOn=on; try{ localStorage.setItem('tree_snow',on?'1':'0'); }catch(e){}
+  $('#snowBtn').classList.toggle('off',!on); $('#snowBtn').setAttribute('aria-pressed',on?'true':'false');
+  document.body.classList.toggle('nosnow',!on); clearTimeout(snowOffT);
+  if(on) startSnow();
+  else snowOffT=setTimeout(()=>{ if(!snowOn){ snowRun=false; blizzard=0; flakes=flakes.filter(f=>!f.fast); sx.clearRect(0,0,innerWidth,innerHeight); } },750);
+}
+setSnow(snowOn);
+document.querySelectorAll('.ph p').forEach(p=>{ if(p.textContent.trim().length>11) p.classList.add('long'); });
+$('#snowBtn').addEventListener('click',e=>{e.stopPropagation(); setSnow(!snowOn);});
 
 /* ================= FX (tap sparkle) ================= */
 const fxC=$('#fx'); let fx=fitCanvas(fxC); let sparks=[], fxRun=false;
@@ -1009,12 +1036,12 @@ splash.addEventListener('pointerup',()=>reveal(true));
 function reveal(skip){
   if(revealed) return; revealed=true; spTimers.forEach(clearTimeout);
   $$('.sp-t').forEach(el=>{ el.style.transition='opacity .9s'; el.classList.remove('on'); });
-  $('#flake').style.opacity=0; spFall=performance.now(); blizzard=.9;
+  $('#flake').style.opacity=0; spFall=performance.now(); blizzard=snowOn?.9:0;
   if(audioOK()){ const t=AC.currentTime; [1046.5,1318.5,1568,2093].forEach((f,i)=>bell(f,t+i*.09,.14,3)); }
   splash.style.transition='opacity 2.4s ease'; splash.style.pointerEvents='none';
   home.classList.add('drawing'); world.style.transition='none'; home.classList.remove('intro'); void world.offsetWidth; world.style.transition='';
   requestAnimationFrame(()=>{ splash.style.opacity=0; });
-  setTimeout(()=>{ splash.remove(); $('#haze')&&$('#haze').remove(); spRun=false; $('#music').classList.add('show'); },2600);
+  setTimeout(()=>{ splash.remove(); $('#haze')&&$('#haze').remove(); spRun=false; $('#music').classList.add('show'); $('#snowBtn').classList.add('show'); },2600);
   setTimeout(()=>sketchIntro(skip),skip?300:550);
 }
 
