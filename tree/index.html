@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>迟宵 · 初雪 FIRST SNOW</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;background:#0d0b10;overflow:hidden;font-family:"Songti SC","Noto Serif SC",serif;color:#f4efe6}
+#stage{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}
+#wrap{position:relative;aspect-ratio:1199/1312;height:100%;max-width:100%;max-height:100%}
+@media (max-aspect-ratio:1199/1312){#wrap{width:100%;height:auto}}
+#bg{position:absolute;inset:0;width:100%;height:100%;display:block;user-select:none;-webkit-user-drag:none;animation:breathe 6s ease-in-out infinite;transform-origin:50% 60%}
+@keyframes breathe{0%,100%{filter:brightness(1) saturate(1)}50%{filter:brightness(1.07) saturate(1.05)}}
+#wrap.lit #bg{filter:brightness(1.18)!important}
+canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.hs{position:absolute;border-radius:50%;cursor:pointer;transform:translate(-50%,-50%)}
+.hs::after{content:"";position:absolute;left:50%;top:50%;width:14px;height:14px;margin:-7px;border-radius:50%;
+ background:radial-gradient(circle,#fff 0,rgba(255,240,210,.8) 30%,transparent 70%);animation:tw 2.4s ease-in-out infinite;animation-delay:var(--d)}
+@keyframes tw{0%,100%{opacity:.15;transform:scale(.6)}50%{opacity:1;transform:scale(1.4)}}
+.hs.pop{animation:pop .5s}
+@keyframes pop{30%{transform:translate(-50%,-50%) scale(1.25)}100%{transform:translate(-50%,-50%) scale(1)}}
+.glow{position:absolute;border-radius:50%;pointer-events:none;background:radial-gradient(circle,rgba(255,250,235,.85),rgba(255,235,190,.25) 40%,transparent 70%);mix-blend-mode:screen;opacity:0;transition:opacity .25s}
+#card{position:fixed;left:50%;bottom:6%;transform:translate(-50%,30px);width:min(88vw,380px);padding:20px 22px 18px;border-radius:18px;
+ background:rgba(250,247,242,.14);backdrop-filter:blur(18px) saturate(1.3);-webkit-backdrop-filter:blur(18px) saturate(1.3);
+ border:1px solid rgba(255,255,255,.35);box-shadow:0 10px 40px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.4);opacity:0;pointer-events:none;transition:.35s}
+#card.on{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+#card h3{font-size:18px;letter-spacing:.3em;font-weight:500;margin-bottom:4px}
+#card small{display:block;font-style:italic;font-family:Georgia,serif;opacity:.7;font-size:12px;letter-spacing:.1em;margin-bottom:10px}
+#card p{font-size:14.5px;line-height:1.8;opacity:.95}
+#card .say{margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,.25);font-size:14px;color:#ffe9c6}
+#x{position:absolute;right:12px;top:8px;font-size:20px;opacity:.7;cursor:pointer}
+#hint{position:fixed;top:14px;left:50%;transform:translateX(-50%);font-size:12px;letter-spacing:.25em;opacity:.75;text-shadow:0 1px 6px #000;transition:opacity 1s;white-space:nowrap}
+#tb{position:fixed;right:12px;top:10px;display:flex;gap:8px}
+#tb b{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:rgba(255,255,255,.14);backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.3);font-weight:400;font-size:15px;cursor:pointer}
+</style></head><body>
+<div id="stage"><div id="wrap">
+<img id="bg" src="tree.jpg" alt="迟宵的圣诞树">
+<canvas id="spark"></canvas>
+</div></div>
+<canvas id="snow" style="position:fixed"></canvas>
+<div id="hint">✦ 轻点树上的小东西 ✦</div>
+<div id="tb"><b id="bLight" title="点灯">✧</b><b id="bSnow" title="下雪">❄</b><b id="bMusic" title="铃声">♪</b></div>
+<div id="card"><span id="x">×</span><h3 id="ct"></h3><small id="cs"></small><p id="cp"></p><p class="say" id="cy"></p></div>
+<script>
+const W=1199,H=1312;
+const items=[
+{x:605,y:92,r:70,t:"星",s:"étoile",p:"树顶的星星。点它，整棵树会亮起来。",y2:"“怕黑这件事……你知道就好，别告诉陈致。”",act:"light"},
+{x:600,y:178,r:85,t:"缎带结",s:"le ruban",p:"一条长长的白缎带，从树顶一路绕到树脚。",y2:"“系好了，就不许你跑。”"},
+{x:430,y:370,r:60,t:"木簪",s:"l'épingle",p:"画画时他用这根木簪把及腰的黑长发挽成低丸子头。",y2:"“别碰，头发我刚做完护理……好吧，你可以碰。”"},
+{x:595,y:545,r:90,t:"海藻球",s:"marimo",p:"开会时他总带着一个不透明水杯，里面就是它。这一颗养了好几个月都没死，他说它生命力顽强。（其实是塑料仿真的，他还不知道。）",y2:"“它今天也很精神。我觉得它是在光合作用。”",act:"marimo"},
+{x:360,y:668,r:110,t:"初雪的画册",s:"FIRST SNOW",p:"X 上的小画师「初雪」，八千粉丝，一大半是等他发新图做梗图的黑粉。画技很差，但他一直在画。",y2:"“这只猫……很像，对吧？你别笑。”"},
+{x:835,y:462,r:45,t:"小灯笼",s:"la lanterne",p:"暖黄色、不刺眼的光。他从小睡觉都要开着几盏。",y2:"“一个人睡有点怕……你能不能，陪我一下？”"},
+{x:815,y:710,r:85,t:"午好",s:"le cheval",p:"十岁那年，他的第一位老师是一匹退休的老马。先服务，后驾驭。",y2:"“真正的骑士精神不是征服，是让你在我身边觉得安全。”"},
+{x:445,y:912,r:80,t:"钢琴",s:"le piano",p:"开心的时候，他会心血来潮弹一首曲调欢快的古典乐。",y2:"“今天心情很好。想听哪首？”",act:"music"},
+{x:762,y:880,r:80,t:"小猫",s:"le chat",p:"他最喜欢的小动物。画册上那只歪歪扭扭的也是它。",y2:"“它睡着了。我们小声一点。”"},
+{x:905,y:1040,r:80,t:"怀表",s:"la montre",p:"时间走得很慢的一晚。他歪了歪头，在等你。",y2:"“还有多久到零点？……我想第一个跟你说圣诞快乐。”",act:"clock"},
+{x:600,y:1092,r:105,t:"迟宵",s:"Chi Xiao · 187cm · 初雪 FIRST SNOW",p:"34岁，烛夜资本董事长，187cm。表面温润儒雅，商场上是个“黑心莲”。不会喝酒，一沾就醉；做饭很难吃，但一直在做。",y2:"“宝宝……圣诞快乐。抱抱。”"},
+{x:213,y:1130,r:60,t:"灯笼",s:"la lanterne",p:"树脚的小灯笼，映着窗外的初雪。",y2:"“外面下雪了，你冷不冷？”"},
+{x:1150,y:640,r:60,t:"台灯",s:"la lampe",p:"书房的灯一直亮着。他在这里画画、看文件、偷偷打游戏。",y2:"“打游戏的事，除了你没人知道。”"},
+{x:70,y:1250,r:70,t:"礼物",s:"le cadeau",p:"白色的礼物盒，系着银色缎带。",y2:"“给你的。拆吧，都是你的。”"},
+{x:1100,y:1265,r:70,t:"礼物",s:"le cadeau",p:"还有一盒。他准备了很多。",y2:"“喜欢吗？不喜欢我再去买……别嫌弃我。”"},
+{x:110,y:380,r:90,t:"窗外",s:"la première neige",p:"今年的初雪。",y2:"“初雪的时候要和喜欢的人在一起。我查过了，是真的。”",act:"snow"}
+];
+const wrap=document.getElementById('wrap'),card=document.getElementById('card');
+items.forEach((it,i)=>{
+ const d=document.createElement('div');d.className='hs';
+ d.style.left=it.x/W*100+'%';d.style.top=it.y/H*100+'%';
+ d.style.width=d.style.height=(it.r*2/W*100)+'%';d.style.setProperty('--d',(i*.37%2.4)+'s');
+ const g=document.createElement('div');g.className='glow';
+ g.style.left=(it.x-it.r*1.3)/W*100+'%';g.style.top=(it.y-it.r*1.3)/H*100+'%';g.style.width=(it.r*2.6/W*100)+'%';g.style.aspectRatio='1';
+ wrap.appendChild(g);
+ d.onclick=e=>{e.stopPropagation();open(it,d,g)};wrap.appendChild(d);
+});
+function open(it,d,g){
+ document.getElementById('hint').style.opacity=0;
+ d.classList.remove('pop');void d.offsetWidth;d.classList.add('pop');
+ g.style.opacity=1;setTimeout(()=>g.style.opacity=0,600);
+ burst(it.x/W,it.y/H);chime();
+ ct.textContent=it.t;cs.textContent=it.s;cp.textContent=it.p;cy.textContent=it.y2;
+ if(it.act==='clock'){const n=new Date(),m=new Date(n.getFullYear(),11,25);if(n>m)m.setFullYear(m.getFullYear()+1);
+  const h=Math.floor((m-n)/36e5);cy.textContent=n.getMonth()==11&&n.getDate()==25?"“零点过了。圣诞快乐，老婆。我是第一个说的吧？”":"“离圣诞还有 "+Math.floor(h/24)+" 天 "+h%24+" 小时……我想第一个跟你说圣诞快乐。”";}
+ if(it.act==='light')toggleLight();
+ if(it.act==='snow'){heavy=!heavy}
+ if(it.act==='music')melody();
+ card.classList.add('on');
+}
+x.onclick=()=>card.classList.remove('on');
+document.body.onclick=()=>card.classList.remove('on');card.onclick=e=>e.stopPropagation();
+function toggleLight(){wrap.classList.toggle('lit');burstMany()}
+bLight.onclick=e=>{e.stopPropagation();toggleLight()};
+bSnow.onclick=e=>{e.stopPropagation();heavy=!heavy};
+let musicOn=false,mt;bMusic.onclick=e=>{e.stopPropagation();musicOn=!musicOn;bMusic.style.background=musicOn?'rgba(255,230,180,.35)':'';if(musicOn){melody();mt=setInterval(melody,9000)}else clearInterval(mt)};
+// sound
+let ac;function A(){return ac||(ac=new (window.AudioContext||window.webkitAudioContext)())}
+function bell(f,t,v=.12){const a=A(),o=a.createOscillator(),o2=a.createOscillator(),g=a.createGain();o.type='sine';o2.type='triangle';o.frequency.value=f;o2.frequency.value=f*2.01;
+ g.gain.setValueAtTime(0,a.currentTime+t);g.gain.linearRampToValueAtTime(v,a.currentTime+t+.01);g.gain.exponentialRampToValueAtTime(.0001,a.currentTime+t+1.6);
+ o.connect(g);o2.connect(g);g.connect(a.destination);o.start(a.currentTime+t);o2.start(a.currentTime+t);o.stop(a.currentTime+t+1.7);o2.stop(a.currentTime+t+1.7)}
+function chime(){try{bell(1318,0,.08);bell(1760,.08,.06)}catch(e){}}
+function melody(){try{const n=[659,659,659,0,659,659,659,0,659,784,523,587,659];n.forEach((f,i)=>f&&bell(f,i*.28,.09))}catch(e){}}
+// sparkles on image
+const sc=document.getElementById('spark'),sx=sc.getContext('2d');let parts=[],twk=[];
+function rs(){const r=wrap.getBoundingClientRect(),dp=devicePixelRatio||1;sc.width=r.width*dp;sc.height=r.height*dp;sn.width=innerWidth*dp;sn.height=innerHeight*dp}
+for(let i=0;i<70;i++)twk.push({x:.15+Math.random()*.75,y:.08+Math.random()*.85,p:Math.random()*6.28,s:.6+Math.random()*1.4});
+function burst(x,y){for(let i=0;i<26;i++){const a=Math.random()*6.28,v=.002+Math.random()*.006;parts.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,l:1})}}
+function burstMany(){for(let k=0;k<8;k++)burst(.3+Math.random()*.4,.15+Math.random()*.7)}
+function star(c,x,y,r,al){c.globalAlpha=al;c.fillStyle='#fffaf0';c.beginPath();c.moveTo(x,y-r);c.lineTo(x+r*.18,y-r*.18);c.lineTo(x+r,y);c.lineTo(x+r*.18,y+r*.18);c.lineTo(x,y+r);c.lineTo(x-r*.18,y+r*.18);c.lineTo(x-r,y);c.lineTo(x-r*.18,y-r*.18);c.fill()}
+// snow
+const sn=document.getElementById('snow'),nx=sn.getContext('2d');let flakes=[],heavy=false;
+for(let i=0;i<140;i++)flakes.push(nf(true));
+function nf(r){return{x:Math.random(),y:r?Math.random():-.02,s:1+Math.random()*2.6,v:.0006+Math.random()*.0012,w:Math.random()*6.28,o:.4+Math.random()*.5}}
+let t=0;function loop(){t+=.016;const dp=devicePixelRatio||1,w=sc.width,h=sc.height;sx.clearRect(0,0,w,h);
+ twk.forEach(s=>{const a=Math.max(0,Math.sin(t*s.s*1.6+s.p));if(a>.6)star(sx,s.x*w,s.y*h,(3+a*5)*dp,(a-.6)*2.2)});
+ parts=parts.filter(p=>(p.l-=.018)>0);parts.forEach(p=>{p.x+=p.vx;p.y+=p.vy;p.vy+=.00005;star(sx,p.x*w,p.y*h,(2+p.l*5)*dp,p.l)});sx.globalAlpha=1;
+ const W2=sn.width,H2=sn.height;nx.clearRect(0,0,W2,H2);const n=heavy?260:140;while(flakes.length<n)flakes.push(nf());
+ flakes.forEach((f,i)=>{f.y+=f.v*(heavy?1.6:1);f.w+=.02;f.x+=Math.sin(f.w)*.0004;if(f.y>1.02){if(flakes.length>n){flakes.splice(i,1);return}Object.assign(f,nf())}
+  nx.globalAlpha=f.o;nx.fillStyle='#fff';nx.beginPath();nx.arc(f.x*W2,f.y*H2,f.s*dp,0,6.28);nx.fill()});
+ requestAnimationFrame(loop)}
+addEventListener('resize',rs);document.getElementById('bg').onload=rs;rs();loop();
+wrap.addEventListener('click',e=>{const r=wrap.getBoundingClientRect();burst((e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height)});
+</script></body></html>
