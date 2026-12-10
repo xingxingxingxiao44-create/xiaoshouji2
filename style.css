@@ -1,0 +1,116 @@
+/* 卡匣导入 · 白色柔和主题，移动端优先 */
+.kxt-ov, .kxt-pk, .kxt-set .kxt-card {
+    --kxt-bg: #f7f6f3;
+    --kxt-card: #ffffff;
+    --kxt-ink: #2b2a28;
+    --kxt-sub: #8d8a84;
+    --kxt-line: #ebe8e2;
+    --kxt-acc: #2b2a28;
+    --kxt-soft: #f1efea;
+    --kxt-ok: #3f9a6b;
+    --kxt-err: #d0574b;
+    --kxt-warn: #c98a2b;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    -webkit-tap-highlight-color: transparent;
+}
+html.kxt-lock, html.kxt-lock body { overflow: hidden !important; }
+
+/* 按钮 */
+.kxt-btn {
+    appearance: none; border: 1px solid var(--kxt-line); background: var(--kxt-card); color: var(--kxt-ink);
+    height: 42px; padding: 0 16px; border-radius: 21px; font-size: 14px; font-weight: 600; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: 1; min-width: 0;
+    transition: transform .12s, opacity .15s, background .15s; font-family: inherit; white-space: nowrap;
+}
+.kxt-btn:active { transform: scale(.97); }
+.kxt-btn.kxt-dk { background: var(--kxt-acc); color: #fff; border-color: var(--kxt-acc); }
+.kxt-btn.kxt-sm { height: 36px; font-size: 13px; font-weight: 500; }
+.kxt-btn.kxt-ghost { background: transparent; color: var(--kxt-sub); }
+.kxt-btn:disabled { opacity: .4; pointer-events: none; }
+.kxt-ib {
+    appearance: none; border: 0; background: var(--kxt-soft); color: var(--kxt-ink); width: 36px; height: 36px; border-radius: 50%;
+    display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex: none; padding: 0;
+}
+.kxt-ib svg { width: 18px; height: 18px; }
+.kxt-row { display: flex; gap: 8px; margin-top: 10px; }
+
+/* 扩展设置 */
+.kxt-set .kxt-card { background: var(--kxt-card); color: var(--kxt-ink); border: 1px solid var(--kxt-line); border-radius: 16px; padding: 14px; margin: 6px 0 4px; }
+.kxt-lb { display: block; font-size: 12px; color: var(--kxt-sub); margin: 0 0 6px 2px; font-weight: 600; letter-spacing: .5px; }
+.kxt-in {
+    width: 100%; box-sizing: border-box; height: 42px; border-radius: 12px; border: 1px solid var(--kxt-line); background: var(--kxt-bg);
+    color: var(--kxt-ink); padding: 0 12px; font-size: 14px; outline: none; font-family: ui-monospace, Menlo, monospace;
+}
+.kxt-in:focus { border-color: #cfcac1; background: #fff; }
+.kxt-hint { font-size: 12px; line-height: 1.6; color: var(--kxt-sub); margin-top: 8px; }
+
+/* 角色面板按钮 */
+.kxt-charbtn { display: inline-flex !important; align-items: center; gap: 5px; white-space: nowrap; }
+.kxt-charbtn svg { width: 16px; height: 16px; flex: none; }
+.kxt-wandic { display: inline-flex; align-items: center; justify-content: center; }
+.kxt-wandic svg { width: 16px; height: 16px; }
+
+/* 全屏卡匣 */
+.kxt-ov {
+    position: fixed; inset: 0; z-index: 2147483000; background: var(--kxt-bg); color: var(--kxt-ink);
+    display: flex; flex-direction: column; opacity: 0; transform: translateY(16px); transition: opacity .2s, transform .2s;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);
+}
+.kxt-ov.kxt-on { opacity: 1; transform: none; }
+.kxt-bar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; min-height: 52px; box-sizing: border-box; background: var(--kxt-card); border-bottom: 1px solid var(--kxt-line); }
+.kxt-logo { width: 32px; height: 32px; border-radius: 10px; background: var(--kxt-acc); color: #fff; display: flex; align-items: center; justify-content: center; flex: none; }
+.kxt-logo svg { width: 18px; height: 18px; }
+.kxt-tt { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+.kxt-tt b { font-size: 15px; }
+.kxt-st { font-size: 12px; color: var(--kxt-sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kxt-st.kxt-ok { color: var(--kxt-ok); } .kxt-st.kxt-err { color: var(--kxt-err); } .kxt-st.kxt-warn { color: var(--kxt-warn); }
+.kxt-prog { height: 2px; background: transparent; position: relative; overflow: hidden; opacity: 0; transition: opacity .2s; }
+.kxt-prog.kxt-show { opacity: 1; background: var(--kxt-line); }
+.kxt-prog i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--kxt-acc); transition: width .25s; }
+.kxt-fw { flex: 1; min-height: 0; position: relative; padding-bottom: env(safe-area-inset-bottom, 0px); }
+.kxt-if { width: 100%; height: 100%; border: 0; display: block; background: #f6f5f3; }
+.kxt-msg {
+    position: absolute; left: 16px; right: 16px; top: 16px; max-width: 420px; margin: 0 auto; background: var(--kxt-card);
+    border: 1px solid var(--kxt-line); border-radius: 18px; padding: 16px; box-shadow: 0 12px 40px rgba(40, 35, 25, .12);
+    display: none; font-size: 14px;
+}
+.kxt-msg.kxt-show { display: block; }
+.kxt-msg b { font-size: 15px; }
+.kxt-msg p { margin: 8px 0 0; color: var(--kxt-sub); line-height: 1.6; white-space: pre-line; font-size: 13px; }
+
+/* 选卡 */
+.kxt-pk {
+    position: fixed; inset: 0; z-index: 2147482000; background: rgba(30, 28, 24, .32); display: flex; align-items: flex-end; justify-content: center;
+    opacity: 0; transition: opacity .2s;
+}
+.kxt-pk.kxt-on { opacity: 1; }
+.kxt-pkb {
+    width: 100%; max-width: 560px; height: calc(100% - 28px - env(safe-area-inset-top, 0px)); max-height: 820px; background: var(--kxt-bg); color: var(--kxt-ink);
+    border-radius: 22px 22px 0 0; display: flex; flex-direction: column; overflow: hidden; transform: translateY(30px); transition: transform .22s;
+    box-shadow: 0 -10px 40px rgba(40, 35, 25, .15);
+}
+.kxt-pk.kxt-on .kxt-pkb { transform: none; }
+@media (min-width: 700px) { .kxt-pk { align-items: center; } .kxt-pkb { border-radius: 22px; height: 80vh; } }
+.kxt-pkh { display: flex; align-items: center; gap: 8px; padding: 14px 14px 6px 18px; }
+.kxt-pkh b { font-size: 17px; }
+.kxt-cnt { flex: 1; font-size: 13px; color: var(--kxt-sub); }
+.kxt-sr { margin: 6px 14px; display: flex; align-items: center; gap: 8px; background: var(--kxt-card); border: 1px solid var(--kxt-line); border-radius: 14px; padding: 0 12px; height: 42px; }
+.kxt-sr svg { width: 17px; height: 17px; color: var(--kxt-sub); flex: none; }
+.kxt-sr input { flex: 1; min-width: 0; border: 0 !important; outline: 0; background: transparent !important; color: var(--kxt-ink) !important; font-size: 15px; height: 40px; padding: 0; box-shadow: none !important; font-family: inherit; }
+.kxt-tools { display: flex; align-items: center; justify-content: space-between; padding: 4px 18px 6px; font-size: 13px; color: var(--kxt-sub); }
+.kxt-all { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; color: var(--kxt-ink); font-weight: 600; user-select: none; margin: 0; }
+.kxt-list { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 2px 10px 10px; overscroll-behavior: contain; }
+.kxt-it { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: 14px; cursor: pointer; user-select: none; transition: background .12s; }
+.kxt-it[hidden] { display: none; }
+.kxt-it.kxt-sel { background: var(--kxt-card); box-shadow: 0 0 0 1px var(--kxt-line) inset; }
+.kxt-av { width: 46px; height: 46px; border-radius: 12px; background: linear-gradient(135deg, #efe6e1, #e6e9ef); flex: none; position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+.kxt-av::before { content: attr(data-i); font-size: 18px; font-weight: 600; color: #9a948b; }
+.kxt-av img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.kxt-nm { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.kxt-nm b { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kxt-nm small { font-size: 12px; color: var(--kxt-sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kxt-cb { width: 22px; height: 22px; border-radius: 50%; border: 1.6px solid #cdc8bf; flex: none; box-sizing: border-box; position: relative; background: #fff; transition: all .12s; }
+.kxt-sel > .kxt-cb { background: var(--kxt-acc); border-color: var(--kxt-acc); }
+.kxt-sel > .kxt-cb::after { content: ""; position: absolute; left: 6.5px; top: 3px; width: 5px; height: 10px; border: solid #fff; border-width: 0 2.2px 2.2px 0; transform: rotate(45deg); }
+.kxt-ft { display: flex; gap: 10px; padding: 10px 14px calc(12px + env(safe-area-inset-bottom, 0px)); background: var(--kxt-card); border-top: 1px solid var(--kxt-line); }
+.kxt-ft .kxt-dl { flex: .8; }
