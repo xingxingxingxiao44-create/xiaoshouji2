@@ -88,3 +88,16 @@ body.zk-on #app{padding-bottom:0;min-height:0}
 .meed .mok{display:block;margin:16px 16px 0;width:calc(100% - 32px);height:44px;font-size:15px}
 .likedby{display:flex;align-items:center;gap:8px;padding:10px 0;border-top:1px solid #eff3f4;font-size:14px;cursor:pointer}
 .likedby .av{width:24px;height:24px;object-fit:cover}
+/* v3: avatars both sides, recall notice, mood, what's new */
+.zk-who .zk-mood{font-size:11px;line-height:13px;color:#536471;font-weight:400}
+.zk-m .zk-me{width:24px;height:24px}
+.zk-m.out .zk-b,.zk-m.out .zk-img,.zk-m.out .zk-stk{order:0}
+img.zk-av{cursor:pointer}
+.zk-rc{text-align:center;font-size:13px;color:#536471;margin:8px 0}
+.zk-pc img{cursor:pointer}
+.zk-avh img{cursor:default}
+.zk-wn .sheet ul{margin:0 20px 8px;padding-left:18px;color:#0f1419;font-size:15px;line-height:1.5}
+.zk-wn .sheet li{margin:6px 0}
+.zk-wn .sheet .cancel{background:#0f1419;color:#fff;border-color:#0f1419}
+.zk-t.out{padding-right:32px}
+.zk-who img{width:22px;height:22px}.zk-who b{line-height:16px;margin-top:1px}.zk-who .zk-mood{line-height:12px}

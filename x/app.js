@@ -155,7 +155,7 @@ function cropper(dataUrl, aspect, round, done) { const o = document.createElemen
   im.onload = () => { W = im.naturalWidth; H = im.naturalHeight; lay(); }; im.src = dataUrl;
   let drag = null; st.onpointerdown = e => { drag = [e.clientX - x, e.clientY - y]; st.setPointerCapture(e.pointerId); }; st.onpointermove = e => { if (drag) { x = e.clientX - drag[0]; y = e.clientY - drag[1]; ap(); } }; st.onpointerup = () => drag = null;
   rg.oninput = () => { const cx = mx + mw / 2, cy = my + mh / 2, s0 = base * z; z = +rg.value; const s1 = base * z; x = cx - (cx - x) * s1 / s0; y = cy - (cy - y) * s1 / s0; ap(); };
-  o.onclick = e => { const k = e.target.closest('[data-k]'); if (!k) return; if (k.dataset.k === 'ok') { const ow = aspect === 1 ? 400 : 1200, oh = ow / aspect; const c = document.createElement('canvas'); c.width = ow; c.height = oh; const g = c.getContext('2d'); const s = base * z; g.drawImage(im, (mx - x) / s, (my - y) / s, mw / s, mh / s, 0, 0, ow, oh); done(c.toDataURL('image/jpeg', .88)); } o.remove(); }; }
+  o.onclick = e => { const k = e.target.closest('[data-k]'); if (!k) return; if (k.dataset.k === 'ok') { const ow = aspect === 1 ? 256 : 1200, oh = ow / aspect; const c = document.createElement('canvas'); c.width = ow; c.height = oh; const g = c.getContext('2d'); const s = base * z; g.drawImage(im, (mx - x) / s, (my - y) / s, mw / s, mh / s, 0, 0, ow, oh); done(c.toDataURL('image/jpeg', aspect === 1 ? .82 : .88)); } o.remove(); }; }
 
 // edit profile
 function editProfile() { closeAll(); const d = Object.assign({}, S.pf); const o = document.createElement('div'); o.className = 'full ep';
@@ -168,7 +168,7 @@ function editProfile() { closeAll(); const d = Object.assign({}, S.pf); const o 
   o.oninput = e => { const f = e.target.dataset.f; if (f) { d[f] = e.target.value; e.target.parentNode.querySelector('.cc').textContent = [...e.target.value].length + ' / ' + e.target.maxLength; } };
   o.onchange = async e => { if (e.target.id !== 'ef' || !e.target.files[0]) return; const u = await shrink(e.target.files[0], 1600); cropper(u, target === 'avatar' ? 1 : 3, target === 'avatar', r => { d[target] = r; draw(); }); };
   o.onclick = e => { const a = e.target.closest('[data-a]'), b = e.target.closest('[data-b]'); if (a) { d.avatar = a.dataset.a; return draw(); } if (b) { d.banner = b.dataset.b; return draw(); } const k = e.target.closest('[data-e]'); if (!k) return; e.preventDefault(); const v = k.dataset.e;
-    if (v === 'x') o.remove(); else if (v === 'aup' || v === 'bup') { target = v === 'aup' ? 'avatar' : 'banner'; $('#ef', o).value = ''; $('#ef', o).click(); } else if (v === 'reset') { if (confirm('恢复为默认头像、横幅和资料？')) { Object.assign(d, DEF_PROFILE); draw(); } } else if (v === 'save') { if (!d.name.trim()) return toast('名称不能为空'); S.pf = d; save(); o.remove(); route(); toast('已保存'); } }; }
+    if (v === 'x') o.remove(); else if (v === 'aup' || v === 'bup') { target = v === 'aup' ? 'avatar' : 'banner'; $('#ef', o).value = ''; $('#ef', o).click(); } else if (v === 'reset') { if (confirm('恢复为默认头像、横幅和资料？')) { Object.assign(d, DEF_PROFILE); draw(); } } else if (v === 'save') { if (!d.name.trim()) return toast('名称不能为空'); if (/^data:/.test(d.avatar)) S.cxav = d.avatar; else if (d.avatar === 'idphoto.jpg' || S.cxav && d.avatar !== S.cxav) S.cxav = null; S.pf = d; save(); o.remove(); route(); toast('已保存'); } }; }
 
 // ---------- actions ----------
 function bump(btn) { btn.classList.remove('pop'); void btn.offsetWidth; btn.classList.add('pop'); const n = btn.querySelector('.n'); if (n) n.classList.add('up'); }
@@ -205,6 +205,9 @@ function act(a, el, e) { const id = el.dataset.id;
     case 'dmsend': { const i = $('#dmi'); const x = i.value.trim(); if (!x) return; (S.dm[id] = S.dm[id] || []).push({ d: 'out', x, ts: NOW() }); save(); msgs(id); const d = D.DMS.find(z => z.id === id), pool = D.DM_REPLY[U[d.u].t] || D.DM_REPLY.neutral; setTimeout(() => { (S.dm[id] = S.dm[id] || []).push({ d: 'in', x: pool[Math.random() * pool.length | 0], ts: NOW() }); save(); if (location.hash === '#/messages/' + id) msgs(id); }, 1200 + Math.random() * 1500); return; }
   } }
 document.addEventListener('click', e => { if (e.target.closest('.ovl,.full,.drw,.crop')) return; const el = e.target.closest('[data-act]'); if (!el) return; if (el.closest('.mv') && !['like', 'rt', 'bm', 'share', 'views', 'reply'].includes(el.dataset.act)) return; e.preventDefault(); e.stopPropagation(); if (el.closest('.mv') && el.dataset.act === 'reply') { closeAll(); } act(el.dataset.act, el, e); });
-window.XZ && XZ.init({ S, save, ALL, app, route, toast, src, rel, go, ic, sheet, shrink, viewer, meEdit, addPost(p) { S.my.push(p); ALL[p.id] = p; save(); } });
+function cxAv() { return S.cxav || 'idphoto.jpg'; }
+function setCxAv(v) { S.cxav = v || null; S.pf.avatar = v || 'idphoto.jpg'; save(); if (location.hash !== '#/messages/cx') route(); }
+function setMeAv(v) { if (v) S.me.av = v; else delete S.me.av; save(); if (location.hash !== '#/messages/cx') route(); }
+window.XZ && XZ.init({ S, save, cxAv, setCxAv, setMeAv, cropper, uAv, ALL, app, route, toast, src, rel, go, ic, sheet, shrink, viewer, meEdit, addPost(p) { S.my.push(p); ALL[p.id] = p; save(); } });
 route();
 })();
