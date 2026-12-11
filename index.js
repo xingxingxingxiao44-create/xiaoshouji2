@@ -2,7 +2,7 @@
 // 仿 X(推特) 的角色手机：时间线、搜索、社群、通知、私信；小窗；长按操作；请求队列与 429 处理；预设/世界书注入
 import './art.js';
 
-const VER = '1.1.5';
+const VER = '1.1.6';
 const MOD = 'x_phone';
 const ART = window.Art;
 
@@ -132,7 +132,7 @@ const COLORS = ['#8fa8ff', '#f4a6c0', '#86c59a', '#ffb347', '#c58cf0', '#6fb8c9'
 
 /* ---------------- 设置与存储 ---------------- */
 const DEF = {
-    api: { mode: 'tavern', method: 'stream', url: '', key: '', model: '', temp: 0.9, maxTokens: 900 },
+    api: { mode: 'tavern', method: 'stream', url: '', key: '', model: '', temp: 0.9, maxTokens: 900, stream: true, tempFollow: true },
     auto: false, prob: 25, ctxTokens: 3000, retry429: true, cooldownMin: 10, minInterval: 8, backoff: 5000, offline: false, replyLen: 'mid', extra: '',
     usePresets: false, presets: [], artist: false, meAvatar: '', meHandle: '', fab: null, win: null, full: false, chars: {},
 };
@@ -440,6 +440,27 @@ async function customFetch(path, opt) {
     if (!r.ok) { let b = ''; try { b = await r.text(); } catch (e) { /* */ } throw new Error(errMsg(r.status, b.replace(/\s+/g, ' '))); }
     try { return await r.json(); } catch (e) { throw new Error('API 返回的不是有效 JSON'); }
 }
+async function customStream(body, signal) {
+    const a = S().api; const base = apiBase(a.url);
+    if (!base) throw new Error('请先在设置里填写 Base URL');
+    let r;
+    try { r = await fetch(base + '/chat/completions', { method: 'POST', signal, body: JSON.stringify({ ...body, stream: true }), headers: { 'Content-Type': 'application/json', ...(a.key ? { Authorization: 'Bearer ' + a.key } : {}) } }); }
+    catch (e) { if (e?.name === 'AbortError') throw new Error('请求超时（120 秒无响应）'); throw new Error('无法连接 API：网络错误或跨域(CORS)被拦截，请检查 Base URL'); }
+    if (!r.ok) { let b = ''; try { b = await r.text(); } catch (e) { /* */ } throw new Error(errMsg(r.status, b.replace(/\s+/g, ' '))); }
+    if (!r.body || typeof r.body.getReader !== 'function') { const j = await r.json(); return j?.choices?.[0]?.message?.content ?? ''; }
+    const rd = r.body.getReader(); const dec = new TextDecoder(); let buf = '', text = '';
+    const line = l => {
+        l = l.trim(); if (!l.startsWith('data:')) { if (l.startsWith('{')) { try { const j = JSON.parse(l); if (j?.error) throw new Error('API 错误：' + errText(j.error)); text += j?.choices?.[0]?.message?.content || ''; } catch (e) { if (/API 错误/.test(e.message)) throw e; } } return; }
+        const v = l.slice(5).trim(); if (!v || v === '[DONE]') return;
+        let j; try { j = JSON.parse(v); } catch (e) { return; }
+        if (j?.error) throw new Error('API 错误：' + errText(j.error));
+        const ch = j?.choices?.[0]; const piece = ch?.delta?.content ?? ch?.message?.content ?? ch?.text ?? '';
+        if (typeof piece === 'string') text += piece;
+    };
+    for (;;) { const { done, value } = await rd.read(); if (done) break; buf += dec.decode(value, { stream: true }); const ls = buf.split(/\r?\n/); buf = ls.pop(); ls.forEach(line); }
+    if (buf) line(buf);
+    return text;
+}
 async function fetchModels() {
     const j = await customFetch('/models', { method: 'GET' });
     const list = (j.data || j.models || []).map(m => typeof m === 'string' ? m : (m.id || m.name)).filter(Boolean);
@@ -468,8 +489,9 @@ function streamPayload(system, user, prefill) {
     const messages = [{ role: 'system', content: system }, { role: 'user', content: user }];
     if (prefill) messages.push({ role: 'assistant', content: prefill });
     const t = Number(o.temp_openai);
-    const d = { stream: true, messages, model, chat_completion_source: src, max_tokens: Number(a.maxTokens) || 900,
-        temperature: Number.isFinite(t) ? t : (Number(a.temp) || 0.9), custom_prompt_post_processing: o.custom_prompt_post_processing,
+    const useStream = a.stream !== false;
+    const d = { stream: useStream, messages, model, chat_completion_source: src, max_tokens: Number(a.maxTokens) || 900,
+        temperature: (a.tempFollow !== false && Number.isFinite(t)) ? t : (Number.isFinite(Number(a.temp)) ? Number(a.temp) : 0.9), custom_prompt_post_processing: o.custom_prompt_post_processing,
         char_name: charName(), user_name: userName(), include_reasoning: false };
     if (src === 'custom') { d.custom_url = o.custom_url; d.custom_include_body = sub(o.custom_include_body); d.custom_exclude_body = sub(o.custom_exclude_body); d.custom_include_headers = sub(o.custom_include_headers); }
     if (o.reverse_proxy && PROXY_SRC.includes(src)) { d.reverse_proxy = o.reverse_proxy; d.proxy_password = o.proxy_password; }
@@ -481,18 +503,19 @@ async function streamGen(system, user, prefill, signal) {
     let text = '';
     if (CCS && typeof CCS.processRequest === 'function') {
         LOGC.method = 'stream';
+        LOGC.method = data.stream ? 'stream' : 'direct';
         const r = await CCS.processRequest(data, {}, true, signal);
         if (typeof r === 'function') { for await (const ch of r()) { if (ch && typeof ch.text === 'string') text = ch.text; } }
         else text = r?.content ?? r?.text ?? (typeof r === 'string' ? r : '');
         return text;
     }
-    LOGC.method = 'stream/fetch';
+    LOGC.method = data.stream ? 'stream/fetch' : 'direct/fetch';
     const h = typeof c.getRequestHeaders === 'function' ? c.getRequestHeaders() : reqHeaders();
     let res;
     try { res = await fetch('/api/backends/chat-completions/generate', { method: 'POST', headers: h, cache: 'no-cache', body: JSON.stringify(data), signal }); }
     catch (e) { if (e?.name === 'AbortError') throw new Error('请求超时（120 秒无响应）'); throw new Error('无法连接酒馆后端：' + errText(e)); }
     if (!res.ok) { let b = ''; try { b = await res.text(); } catch (e) { /* */ } throw new Error(errMsg(res.status, b.replace(/\s+/g, ' '))); }
-    if (!res.body || typeof res.body.getReader !== 'function') { const j = await res.json(); if (j?.error) throw new Error('API 错误：' + errText(j.error)); return j?.choices?.[0]?.message?.content ?? ''; }
+    if (!data.stream || !res.body || typeof res.body.getReader !== 'function') { const j = await res.json(); if (j?.error) throw new Error('API 错误：' + errText(j.error)); return j?.choices?.[0]?.message?.content ?? ''; }
     const rd = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
     const line = l => {
         l = l.trim(); if (!l.startsWith('data:')) return; const v = l.slice(5).trim(); if (!v || v === '[DONE]') return;
@@ -526,9 +549,14 @@ async function llmRaw(system, user, prefill = '', signal = null, force = '') {
         if (!a.model) throw new Error('请先选择或填写模型名');
         const messages = [{ role: 'system', content: system }, { role: 'user', content: user }];
         if (prefill) messages.push({ role: 'assistant', content: prefill });
-        const j = await customFetch('/chat/completions', { method: 'POST', body: JSON.stringify({ model: a.model, temperature: Number(a.temp) || 0.9, max_tokens: Number(a.maxTokens) || 900, messages }) });
-        if (j?.error) throw new Error('API 错误：' + (j.error.message || JSON.stringify(j.error)).slice(0, 160));
-        out = j?.choices?.[0]?.message?.content ?? j?.choices?.[0]?.text ?? '';
+        const body = { model: a.model, temperature: Number.isFinite(Number(a.temp)) ? Number(a.temp) : 0.9, max_tokens: Number(a.maxTokens) || 900, messages };
+        if (a.stream !== false) { LOGC.method = 'custom/stream'; out = await customStream(body, signal); }
+        else {
+            LOGC.method = 'custom';
+            const j = await customFetch('/chat/completions', { method: 'POST', body: JSON.stringify(body), signal });
+            if (j?.error) throw new Error('API 错误：' + (j.error.message || JSON.stringify(j.error)).slice(0, 160));
+            out = j?.choices?.[0]?.message?.content ?? j?.choices?.[0]?.text ?? '';
+        }
     } else {
         const c = ctx(); const rl = Number(a.maxTokens) || 900;
         const hasQ = typeof c.generateQuietPrompt === 'function', hasR = typeof c.generateRaw === 'function';
@@ -1003,10 +1031,13 @@ function viewSettings() {
         <label>Base URL（OpenAI 兼容）<input id="xph-url" value="${esc(a.url)}" placeholder="https://api.example.com/v1"></label>
         <label>API Key（只保存在本地）<input id="xph-key" type="password" value="${esc(a.key)}" placeholder="sk-..." autocomplete="off"></label>
         <label>模型<div class="xph-rowb"><input id="xph-model" value="${esc(a.model)}" placeholder="模型名" list="xph-models"><button class="xph-btn ol" data-a="models">获取</button></div><datalist id="xph-models"></datalist><select id="xph-msel" hidden></select></label>
+</div>
+        <div class="xph-tav" ${a.mode === 'custom' ? 'hidden' : ''}><label>调用方式<div class="xph-seg"><button class="${a.method !== 'raw' && a.method !== 'quiet' ? 'on' : ''}" data-a="method" data-v="stream">直连</button><button class="${a.method === 'quiet' ? 'on' : ''}" data-a="method" data-v="quiet">静默生成</button><button class="${a.method === 'raw' ? 'on' : ''}" data-a="method" data-v="raw">精简提示</button></div></label>
+        <p class="xph-g xph-small">直连：和主聊天同一个连接，只发精简提示（推荐）。静默生成：带全部酒馆上下文。精简提示：generateRaw。</p></div>
+        <label class="xph-sw"><span>流式输出（关掉就是非流式；直连和自定义 API 生效）</span><input type="checkbox" id="xph-stream" ${a.stream !== false ? 'checked' : ''}></label>
+        <label class="xph-sw xph-tav" ${a.mode === 'custom' ? 'hidden' : ''}><span>温度跟随酒馆预设</span><input type="checkbox" id="xph-tfollow" ${a.tempFollow !== false ? 'checked' : ''}></label>
         <label>温度 <span id="xph-tv">${a.temp}</span><input id="xph-temp" type="range" min="0" max="2" step="0.05" value="${a.temp}"></label>
-        <label>最大回复长度（tokens）<input id="xph-mt" type="number" min="100" max="4000" value="${a.maxTokens}"></label></div>
-        <div class="xph-tav" ${a.mode === 'custom' ? 'hidden' : ''}><label>调用方式<div class="xph-seg"><button class="${a.method !== 'raw' && a.method !== 'quiet' ? 'on' : ''}" data-a="method" data-v="stream">流式（推荐）</button><button class="${a.method === 'quiet' ? 'on' : ''}" data-a="method" data-v="quiet">静默生成</button><button class="${a.method === 'raw' ? 'on' : ''}" data-a="method" data-v="raw">精简提示</button></div></label>
-        <p class="xph-g xph-small">「流式（同主聊天连接）」用和主聊天一样的连接、流式接收，只发小手机自己拼的精简提示（角色卡、人设、世界书、最近私信，受下方上限约束），不会把整段酒馆聊天发出去，反代/中转也稳定；「静默生成」走 generateQuietPrompt，会带上酒馆全部上下文，部分中转会一直 429；「精简提示」走 generateRaw（非流式）。</p></div>
+        <label>最大回复长度（tokens）<input id="xph-mt" type="number" min="100" max="4000" value="${a.maxTokens}"></label>
         <label>提示词上限（约 tokens，精简/自定义模式）<input id="xph-ctx" type="number" min="800" max="32000" step="100" value="${s.ctxTokens}"></label>
         <label class="xph-sw"><span>遇到 429（接口忙）时自动排队重试，最多 4 次</span><input type="checkbox" id="xph-r429" ${s.retry429 ? 'checked' : ''}></label>
         <div class="xph-rowb"><button class="xph-btn ol" data-a="test">测试连接</button><button class="xph-btn ol" data-a="godebug">调试日志</button></div>
@@ -1364,7 +1395,9 @@ async function onClick(e) {
 function readSettingsForm() {
     const s = S(), a = s.api, q = id => ROOT.querySelector('#' + id);
     if (!q('xph-auto')) return;
-    if (q('xph-url')) { a.url = q('xph-url').value.trim(); a.key = q('xph-key').value.trim(); a.model = q('xph-model').value.trim(); a.temp = Number(q('xph-temp').value); a.maxTokens = Number(q('xph-mt').value) || 900; }
+    if (q('xph-url')) { a.url = q('xph-url').value.trim(); a.key = q('xph-key').value.trim(); a.model = q('xph-model').value.trim(); }
+    if (q('xph-temp')) { a.temp = Number(q('xph-temp').value); a.maxTokens = Number(q('xph-mt').value) || 900; }
+    if (q('xph-stream')) a.stream = q('xph-stream').checked; if (q('xph-tfollow')) a.tempFollow = q('xph-tfollow').checked;
     s.auto = q('xph-auto').checked; s.prob = Number(q('xph-prob').value); s.cooldownMin = Math.max(0, Number(q('xph-cd').value) || 0); s.artist = q('xph-artist').checked;
     s.meHandle = q('xph-mh').value.replace(/[^\w]/g, '');
     if (q('xph-ctx')) s.ctxTokens = Math.max(800, Math.min(32000, Number(q('xph-ctx').value) || 3000)); if (q('xph-r429')) s.retry429 = q('xph-r429').checked;
@@ -1451,6 +1484,7 @@ function onAIMessage() {
 
 /* 更新说明：每个版本只弹一次 */
 const CHANGELOG = [
+    '设置里可以自己选：流式 / 非流式、温度（可跟随酒馆预设，也可以手动拖）、最大回复长度',
     '改用和主聊天一样的流式连接，修复一直 429',
     '接口忙（429）时自动排队重试最多 4 次，不用一直手点重试',
     '去掉回复里漏出来的 <Think> 思考标签',
