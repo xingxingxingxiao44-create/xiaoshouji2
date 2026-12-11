@@ -2,7 +2,7 @@
 // 仿 X(推特) 的角色手机：时间线、搜索、社群、通知、私信；小窗；长按操作；请求队列与 429 处理；预设/世界书注入
 import './art.js';
 
-const VER = '1.1.4';
+const VER = '1.1.5';
 const MOD = 'x_phone';
 const ART = window.Art;
 
@@ -132,7 +132,7 @@ const COLORS = ['#8fa8ff', '#f4a6c0', '#86c59a', '#ffb347', '#c58cf0', '#6fb8c9'
 
 /* ---------------- 设置与存储 ---------------- */
 const DEF = {
-    api: { mode: 'tavern', method: 'quiet', url: '', key: '', model: '', temp: 0.9, maxTokens: 900 },
+    api: { mode: 'tavern', method: 'stream', url: '', key: '', model: '', temp: 0.9, maxTokens: 900 },
     auto: false, prob: 25, ctxTokens: 3000, retry429: true, cooldownMin: 10, minInterval: 8, backoff: 5000, offline: false, replyLen: 'mid', extra: '',
     usePresets: false, presets: [], artist: false, meAvatar: '', meHandle: '', fab: null, win: null, full: false, chars: {},
 };
@@ -149,6 +149,7 @@ function S() {
             if (s.api && typeof s.api === 'object') s.api.method = 'quiet';
         }
         if (verLt(s.ver, '1.1.4')) s.retry429 = true;
+        if (verLt(s.ver, '1.1.5') && s.api && typeof s.api === 'object') s.api.method = 'stream'; // 1.1.5：默认改走和主聊天一样的流式连接
         if (s.chars && typeof s.chars === 'object') for (const k in s.chars) { const d = s.chars[k]; if (!d) continue;
             (d.dm || []).forEach(m => { if (m && m.err && typeof m.err !== 'string') m.err = '生成失败'; });
             (d.tweets || []).forEach(t => { if (!t) return; if (t.pending) { t.pending = false; t.err = t.err || '上次没完成'; }
@@ -370,7 +371,7 @@ function estTok(t) { t = String(t || ''); const cjk = (t.match(/[\u3000-\u9fff\u
 function capTok(t, n) { t = String(t || ''); if (n <= 0) return ''; if (estTok(t) <= n) return t; let lo = 0, hi = t.length; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (estTok(t.slice(0, m)) <= n) lo = m; else hi = m - 1; } return t.slice(0, lo) + '…'; }
 function capTail(t, n) { t = String(t || ''); if (estTok(t) <= n) return t; const ls = t.split('\n'); const out = []; let k = 0; for (let i = ls.length - 1; i >= 0; i--) { const e = estTok(ls[i]) + 1; if (k + e > n) break; out.unshift(ls[i]); k += e; } return out.join('\n'); }
 const ctxBudget = () => Math.max(800, Math.min(32000, Number(S().ctxTokens) || 3000));
-const quietMode = () => S().api.mode !== 'custom' && S().api.method !== 'raw';
+const quietMode = () => S().api.mode !== 'custom' && S().api.method === 'quiet';
 async function baseSys(scene, task, scan = '') {
     const s = S(); const B = ctxBudget(); const said = ownLines(D(), 40);
     let head;
@@ -452,8 +453,75 @@ async function quietly(fn) {
     if (t) { saved = { error: t.error, warning: t.warning }; t.error = function () { return null; }; t.warning = function () { return null; }; }
     try { return await fn(); } finally { if (t && saved) { t.error = saved.error; t.warning = saved.warning; } }
 }
-async function llmRaw(system, user, prefill = '') {
-    const a = S().api; let out = '';
+/* 流式（同主聊天连接）：用酒馆当前的聊天补全设置，stream:true，只发小手机自己拼的精简提示 */
+const PROXY_SRC = ['claude', 'openai', 'mistralai', 'makersuite', 'vertexai', 'deepseek', 'xai', 'zai', 'moonshot'];
+function structErr(m) { const e = new Error(m); e.struct = true; return e; }
+function streamPayload(system, user, prefill) {
+    const c = ctx(); const o = c.chatCompletionSettings; const a = S().api;
+    if (!o || typeof o !== 'object' || !o.chat_completion_source) throw structErr('酒馆没有聊天补全设置（chatCompletionSettings 缺失）');
+    if (c.mainApi && c.mainApi !== 'openai') throw structErr('主连接不是聊天补全（' + c.mainApi + '）');
+    const src = o.chat_completion_source;
+    let model = '';
+    try { if (typeof c.getChatCompletionModel === 'function') model = c.getChatCompletionModel(); } catch (e) { /* */ }
+    if (!model) model = src === 'custom' ? o.custom_model : (o.openai_model || o.custom_model || '');
+    const sub = t => { t = t || ''; try { return typeof c.substituteParams === 'function' ? c.substituteParams(t) : t; } catch (e) { return t; } };
+    const messages = [{ role: 'system', content: system }, { role: 'user', content: user }];
+    if (prefill) messages.push({ role: 'assistant', content: prefill });
+    const t = Number(o.temp_openai);
+    const d = { stream: true, messages, model, chat_completion_source: src, max_tokens: Number(a.maxTokens) || 900,
+        temperature: Number.isFinite(t) ? t : (Number(a.temp) || 0.9), custom_prompt_post_processing: o.custom_prompt_post_processing,
+        char_name: charName(), user_name: userName(), include_reasoning: false };
+    if (src === 'custom') { d.custom_url = o.custom_url; d.custom_include_body = sub(o.custom_include_body); d.custom_exclude_body = sub(o.custom_exclude_body); d.custom_include_headers = sub(o.custom_include_headers); }
+    if (o.reverse_proxy && PROXY_SRC.includes(src)) { d.reverse_proxy = o.reverse_proxy; d.proxy_password = o.proxy_password; }
+    for (const k in d) if (d[k] === undefined) delete d[k];
+    return d;
+}
+async function streamGen(system, user, prefill, signal) {
+    const c = ctx(); const data = streamPayload(system, user, prefill); const CCS = c.ChatCompletionService;
+    let text = '';
+    if (CCS && typeof CCS.processRequest === 'function') {
+        LOGC.method = 'stream';
+        const r = await CCS.processRequest(data, {}, true, signal);
+        if (typeof r === 'function') { for await (const ch of r()) { if (ch && typeof ch.text === 'string') text = ch.text; } }
+        else text = r?.content ?? r?.text ?? (typeof r === 'string' ? r : '');
+        return text;
+    }
+    LOGC.method = 'stream/fetch';
+    const h = typeof c.getRequestHeaders === 'function' ? c.getRequestHeaders() : reqHeaders();
+    let res;
+    try { res = await fetch('/api/backends/chat-completions/generate', { method: 'POST', headers: h, cache: 'no-cache', body: JSON.stringify(data), signal }); }
+    catch (e) { if (e?.name === 'AbortError') throw new Error('请求超时（120 秒无响应）'); throw new Error('无法连接酒馆后端：' + errText(e)); }
+    if (!res.ok) { let b = ''; try { b = await res.text(); } catch (e) { /* */ } throw new Error(errMsg(res.status, b.replace(/\s+/g, ' '))); }
+    if (!res.body || typeof res.body.getReader !== 'function') { const j = await res.json(); if (j?.error) throw new Error('API 错误：' + errText(j.error)); return j?.choices?.[0]?.message?.content ?? ''; }
+    const rd = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
+    const line = l => {
+        l = l.trim(); if (!l.startsWith('data:')) return; const v = l.slice(5).trim(); if (!v || v === '[DONE]') return;
+        let j; try { j = JSON.parse(v); } catch (e) { return; }
+        if (j?.error) throw new Error('API 错误：' + errText(j.error));
+        const ch = j?.choices?.[0]; const piece = ch?.delta?.content ?? ch?.message?.content ?? ch?.text ?? '';
+        if (typeof piece === 'string') text += piece; else if (Array.isArray(piece)) text += piece.map(x => x?.text || '').join('');
+    };
+    for (;;) { const { done, value } = await rd.read(); if (done) break; buf += dec.decode(value, { stream: true }); const ls = buf.split(/\r?\n/); buf = ls.pop(); ls.forEach(line); }
+    if (buf) line(buf);
+    return text;
+}
+async function llmRaw(system, user, prefill = '', signal = null, force = '') {
+    const a = force ? { ...S().api, method: force } : S().api; let out = '';
+    if (a.mode !== 'custom' && a.method === 'stream') {
+        try {
+            GEN.self++;
+            try { out = await quietly(() => streamGen(system, user, prefill, signal)); } finally { GEN.self--; GEN.lastSelf = Date.now(); }
+        } catch (e) {
+            const structural = e?.struct || (e instanceof TypeError && /is not a function|undefined|null/i.test(e.message || ''));
+            if (!structural || is429(e)) throw e;
+            console.warn('[x-phone] 流式不可用，改用 generateQuietPrompt：', errText(e));
+            out = ''; return await llmRaw(system, user, prefill, signal, 'quiet');
+        }
+        if (out && typeof out === 'object') out = out.text || out.content || '';
+        out = clean(out);
+        if (!out) throw new Error('API 没有返回内容（请确认已连接 API）');
+        return out;
+    }
     if (a.mode === 'custom') {
         if (!a.model) throw new Error('请先选择或填写模型名');
         const messages = [{ role: 'system', content: system }, { role: 'user', content: user }];
@@ -523,7 +591,8 @@ async function pump() {
             const len = (it.system + it.user).length, tok = estTok(it.system + it.user);
             try {
                 Q.calls++;
-                const r = await Promise.race([llmRaw(it.system, it.user, it.prefill), new Promise((_, rj) => setTimeout(() => rj(new Error('请求超时（120 秒无响应）')), 120000))]); Q.last = Date.now();
+                const ac = new AbortController(); let tm;
+                const r = await Promise.race([llmRaw(it.system, it.user, it.prefill, ac.signal), new Promise((_, rj) => { tm = setTimeout(() => { try { ac.abort(); } catch (x) { /* */ } rj(new Error('请求超时（120 秒无响应）')); }, 120000); })]).finally(() => clearTimeout(tm)); Q.last = Date.now();
                 addLog({ t: t0, tag: it.tag || '?', method: LOGC.method, len, tok, ms: Date.now() - t0, ok: true, res: r.slice(0, 40).replace(/\n/g, ' '), wait });
                 it.res(r); break;
             } catch (e) {
@@ -936,8 +1005,8 @@ function viewSettings() {
         <label>模型<div class="xph-rowb"><input id="xph-model" value="${esc(a.model)}" placeholder="模型名" list="xph-models"><button class="xph-btn ol" data-a="models">获取</button></div><datalist id="xph-models"></datalist><select id="xph-msel" hidden></select></label>
         <label>温度 <span id="xph-tv">${a.temp}</span><input id="xph-temp" type="range" min="0" max="2" step="0.05" value="${a.temp}"></label>
         <label>最大回复长度（tokens）<input id="xph-mt" type="number" min="100" max="4000" value="${a.maxTokens}"></label></div>
-        <div class="xph-tav" ${a.mode === 'custom' ? 'hidden' : ''}><label>调用方式<div class="xph-seg"><button class="${a.method !== 'raw' ? 'on' : ''}" data-a="method" data-v="quiet">和主聊天相同（推荐）</button><button class="${a.method === 'raw' ? 'on' : ''}" data-a="method" data-v="raw">精简提示（省额度）</button></div></label>
-        <p class="xph-g xph-small">「和主聊天相同」走 generateQuietPrompt，带上酒馆的预设、角色卡和聊天记录；「精简提示」走 generateRaw，只发小手机自己拼的提示（受下方上限约束），更省 token。</p></div>
+        <div class="xph-tav" ${a.mode === 'custom' ? 'hidden' : ''}><label>调用方式<div class="xph-seg"><button class="${a.method !== 'raw' && a.method !== 'quiet' ? 'on' : ''}" data-a="method" data-v="stream">流式（推荐）</button><button class="${a.method === 'quiet' ? 'on' : ''}" data-a="method" data-v="quiet">静默生成</button><button class="${a.method === 'raw' ? 'on' : ''}" data-a="method" data-v="raw">精简提示</button></div></label>
+        <p class="xph-g xph-small">「流式（同主聊天连接）」用和主聊天一样的连接、流式接收，只发小手机自己拼的精简提示（角色卡、人设、世界书、最近私信，受下方上限约束），不会把整段酒馆聊天发出去，反代/中转也稳定；「静默生成」走 generateQuietPrompt，会带上酒馆全部上下文，部分中转会一直 429；「精简提示」走 generateRaw（非流式）。</p></div>
         <label>提示词上限（约 tokens，精简/自定义模式）<input id="xph-ctx" type="number" min="800" max="32000" step="100" value="${s.ctxTokens}"></label>
         <label class="xph-sw"><span>遇到 429（接口忙）时自动排队重试，最多 4 次</span><input type="checkbox" id="xph-r429" ${s.retry429 ? 'checked' : ''}></label>
         <div class="xph-rowb"><button class="xph-btn ol" data-a="test">测试连接</button><button class="xph-btn ol" data-a="godebug">调试日志</button></div>
@@ -1382,6 +1451,7 @@ function onAIMessage() {
 
 /* 更新说明：每个版本只弹一次 */
 const CHANGELOG = [
+    '改用和主聊天一样的流式连接，修复一直 429',
     '接口忙（429）时自动排队重试最多 4 次，不用一直手点重试',
     '去掉回复里漏出来的 <Think> 思考标签',
     '初雪的画库扩充到 300 多张手绘小画（雪、猫、海藻球、咖啡、深夜办公、城市夜景、雨伞、月亮、电车、信、礼物、圣诞、美食、植物、自画像……），每张配字都不一样',
