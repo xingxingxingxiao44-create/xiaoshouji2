@@ -2,7 +2,7 @@
 // 仿 X(推特) 的角色手机：时间线、搜索、社群、通知、私信；小窗；长按操作；请求队列与 429 处理；预设/世界书注入
 import './art.js';
 
-const VER = '1.1.1';
+const VER = '1.1.2';
 const MOD = 'x_phone';
 const ART = window.Art;
 
@@ -417,9 +417,8 @@ async function llmRaw(system, user, prefill = '') {
 /* 酒馆主聊天生成状态：主聊天生成时小手机绝不发请求，等它结束 */
 const GEN = { main: false, self: 0, lastMainEnd: 0, lastSelf: 0 };
 function tavernBusy() {
-    if (GEN.main) return true;
-    try { const st = document.querySelector('#mes_stop'); if (st && GEN.self === 0 && getComputedStyle(st).display !== 'none' && st.offsetParent !== null) return true; } catch (e) { /* */ }
-    return false;
+    if (GEN.main && Date.now() - (GEN.mainStart || 0) > 90000) GEN.main = false; // 事件丢失时不永久卡住
+    return GEN.main;
 }
 /* 调试日志：最近 30 次请求 */
 const LOGK = 'xph_debug_log';
@@ -441,7 +440,7 @@ async function pump() {
     Q.running = true;
     try {
         const w0 = Date.now();
-        while (tavernBusy() && Date.now() - w0 < 300000) await sleep(500);
+        while (tavernBusy() && Date.now() - w0 < 30000) await sleep(500);
         if (Date.now() - GEN.lastMainEnd < 3000) await sleep(3000 - (Date.now() - GEN.lastMainEnd));
         const gap = (Number(S().minInterval) || 0) * 1000 - (Date.now() - Q.last); if (gap > 0) await sleep(gap);
         const wait = Date.now() - w0;
@@ -450,7 +449,7 @@ async function pump() {
             const len = (it.system + it.user).length, tok = estTok(it.system + it.user);
             try {
                 Q.calls++;
-                const r = await llmRaw(it.system, it.user, it.prefill); Q.last = Date.now();
+                const r = await Promise.race([llmRaw(it.system, it.user, it.prefill), new Promise((_, rj) => setTimeout(() => rj(new Error('请求超时（120 秒无响应）')), 120000))]); Q.last = Date.now();
                 addLog({ t: t0, tag: it.tag || '?', method: LOGC.method, len, tok, ms: Date.now() - t0, ok: true, res: r.slice(0, 40).replace(/\n/g, ' '), wait });
                 it.res(r); break;
             } catch (e) {
@@ -1284,7 +1283,7 @@ function init() {
     const NH = {
         MESSAGE_RECEIVED: () => { try { onAIMessage(); } catch (e) { console.warn('[小手机]', e); } },
         CHAT_CHANGED: () => { UI.sub = null; UI.quote = null; UI.sheet = null; clearTimeout(autoTimer); autoTimer = null; render(); updFab(); },
-        GENERATION_STARTED: (type, opt, dry) => { if (dry || GEN.self > 0 || type === 'quiet') return; GEN.main = true; },
+        GENERATION_STARTED: (type, opt, dry) => { if (dry || GEN.self > 0 || type === 'quiet') return; GEN.main = true; GEN.mainStart = Date.now(); },
         GENERATION_ENDED: () => { if (GEN.self > 0) return; GEN.main = false; GEN.lastMainEnd = Date.now(); },
         GENERATION_STOPPED: () => { if (GEN.self > 0) return; GEN.main = false; GEN.lastMainEnd = Date.now(); },
     };
