@@ -2,7 +2,7 @@
 // 仿 X(推特) 的角色手机：时间线、搜索、社群、通知、私信；小窗；长按操作；请求队列与 429 处理；预设/世界书注入
 import './art.js';
 
-const VER = '1.1.0';
+const VER = '1.1.1';
 const MOD = 'x_phone';
 const ART = window.Art;
 
@@ -99,17 +99,24 @@ const COLORS = ['#8fa8ff', '#f4a6c0', '#86c59a', '#ffb347', '#c58cf0', '#6fb8c9'
 
 /* ---------------- 设置与存储 ---------------- */
 const DEF = {
-    api: { mode: 'tavern', url: '', key: '', model: '', temp: 0.9, maxTokens: 900 },
-    auto: true, prob: 25, cooldownMin: 10, minInterval: 8, backoff: 5000, offline: false, replyLen: 'mid', extra: '',
+    api: { mode: 'tavern', method: 'quiet', url: '', key: '', model: '', temp: 0.9, maxTokens: 900 },
+    auto: false, prob: 25, ctxTokens: 3000, retry429: false, cooldownMin: 10, minInterval: 8, backoff: 5000, offline: false, replyLen: 'mid', extra: '',
     usePresets: false, presets: [], artist: false, meAvatar: '', meHandle: '', fab: null, win: null, full: false, chars: {},
 };
 function S() {
     const all = ctx().extensionSettings;
     if (!all[MOD] || typeof all[MOD] !== 'object') all[MOD] = {};
     const s = all[MOD];
-    if (s.ver !== VER) { // 1.0 → 1.1：调低自动发推频率
+    if (s.ver !== VER) { // 升级：1.1.1 起自动发推默认关闭，减少请求；清理旧版卡住的状态
         if (s.prob === undefined || s.prob > 25) s.prob = 25;
-        s.cooldownMin = 10; delete s.cooldown; s.ver = VER;
+        if (s.cooldownMin === undefined || s.cooldownMin < 10) s.cooldownMin = 10;
+        delete s.cooldown; s.auto = false; s.retry429 = false;
+        if (s.api && typeof s.api === 'object') s.api.method = 'quiet';
+        if (s.chars && typeof s.chars === 'object') for (const k in s.chars) { const d = s.chars[k]; if (!d) continue;
+            (d.dm || []).forEach(m => { if (m && m.err && typeof m.err !== 'string') m.err = '生成失败'; });
+            (d.tweets || []).forEach(t => { if (!t) return; if (t.pending) { t.pending = false; t.err = t.err || '上次没完成'; }
+                (t.comments || []).forEach(c => { if (c && c.pending) { c.pending = false; c.err = c.err || '上次没完成'; } }); }); }
+        s.ver = VER;
     }
     for (const k in DEF) if (s[k] === undefined) s[k] = JSON.parse(JSON.stringify(DEF[k]));
     for (const k in DEF.api) if (s.api[k] === undefined) s.api[k] = DEF.api[k];
@@ -286,19 +293,35 @@ function dmLine(m, d) {
 function dmHistory(list, n = 24) { return list.slice(-n).map(m => dmLine(m)).filter(Boolean).join('\n') || '（还没有私信）'; }
 const LEN = { short: '1~2 句，简短但有内容', mid: '1~4 句自然的话', long: '3~6 句，可以展开说' };
 const artHint = () => ART_LIST.map(n => n + '=' + ART_TAGS[n]).join('；');
+/* token 估算：中日韩字符≈1 token，其余≈4 字符 1 token */
+function estTok(t) { t = String(t || ''); const cjk = (t.match(/[\u3000-\u9fff\uac00-\ud7af\uff00-\uffef]/g) || []).length; return cjk + Math.ceil((t.length - cjk) / 4); }
+function capTok(t, n) { t = String(t || ''); if (n <= 0) return ''; if (estTok(t) <= n) return t; let lo = 0, hi = t.length; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (estTok(t.slice(0, m)) <= n) lo = m; else hi = m - 1; } return t.slice(0, lo) + '…'; }
+function capTail(t, n) { t = String(t || ''); if (estTok(t) <= n) return t; const ls = t.split('\n'); const out = []; let k = 0; for (let i = ls.length - 1; i >= 0; i--) { const e = estTok(ls[i]) + 1; if (k + e > n) break; out.unshift(ls[i]); k += e; } return out.join('\n'); }
+const ctxBudget = () => Math.max(800, Math.min(32000, Number(S().ctxTokens) || 3000));
+const quietMode = () => S().api.mode !== 'custom' && S().api.method !== 'raw';
 async function baseSys(scene, task, scan = '') {
-    const s = S(); const persona = personaText();
-    const wi = await wiBlock(recentChat() + '\n' + scan);
-    const pre = await presetBlock();
-    const sys = (pre.sys ? pre.sys + '\n\n' : '') +
-        `【任务】${task}\n你在扮演「${charName()}」。${scene}\n` +
-        `【角色卡】\n${cardText()}\n` +
-        `【用户】${userName()}${persona ? '\n' + persona : '（和你在故事里相处的人）'}\n` +
-        (wi ? `【世界书】\n${wi}\n` : '') +
-        `【最近剧情（酒馆聊天）】\n${recentChat()}\n` +
+    const s = S(); const B = ctxBudget();
+    let head;
+    if (quietMode()) {
+        // generateQuietPrompt 走和主聊天完全相同的流程：酒馆自己会带上角色卡、世界书、预设和聊天记录，这里不重复塞
+        head = `【小手机任务：${task}】你在扮演「${charName()}」。${scene}\n（角色设定、世界书和剧情见上文，不要续写酒馆正文。）\n`;
+    } else {
+        const persona = personaText();
+        const wi = await wiBlock(recentChat(10) + '\n' + scan);
+        const pre = await presetBlock();
+        head = (pre.sys ? capTok(pre.sys, Math.round(B * 0.12)) + '\n\n' : '') +
+            `【任务】${task}\n你在扮演「${charName()}」。${scene}\n` +
+            `【角色卡】\n${capTok(cardText(), Math.round(B * 0.35))}\n` +
+            `【用户】${userName()}${persona ? '\n' + capTok(persona, Math.round(B * 0.06)) : '（和你在故事里相处的人）'}\n` +
+            (wi ? `【世界书】\n${capTok(wi, Math.round(B * 0.15))}\n` : '') +
+            `【最近剧情（酒馆聊天）】\n${capTail(recentChat(10), Math.round(B * 0.2))}\n`;
+        s._pre = pre.prefill;
+    }
+    const sys = head +
         `【要求】始终完全保持${charName()}的人设、口吻、关系和记忆，像真人在手机上打字；具体回应对方刚说的内容（抓住其中的细节、情绪或调侃来接话），不要敷衍、不要只回一两个字、不要套话；不要旁白和动作描写；回复长度：${LEN[s.replyLen] || LEN.mid}。` +
         (s.extra ? `\n【额外提示】${macro(s.extra)}` : '');
-    return { sys, prefill: pre.prefill };
+    const prefill = quietMode() ? '' : (s._pre || ''); delete s._pre;
+    return { sys, prefill };
 }
 
 /* ---------------- API 调用 ---------------- */
@@ -313,9 +336,16 @@ function errMsg(status, body) {
     const m = { 400: '请求格式错误或模型不支持(400)', 401: 'API Key 无效或未填写(401)', 403: '没有权限访问该模型(403)', 404: '地址或模型不存在(404)，检查 Base URL 是否带 /v1', 429: '请求太频繁或额度不足(429)', 500: 'API 服务器出错(500)', 502: 'API 网关错误(502)', 503: 'API 服务暂不可用(503)' };
     return (m[status] || ('API 请求失败(' + status + ')')) + (body ? '：' + String(body).slice(0, 120) : '');
 }
-const is429 = e => /429|too many|resource.?exhausted|rate.?limit|quota|频繁/i.test(String(e && e.message || e));
+/* 酒馆 generateRaw 失败时 throw 的是 response.json() 普通对象，不是 Error；统一转成可读文本 */
+function errText(e) {
+    if (e == null) return '未知错误';
+    if (typeof e === 'string') return e;
+    if (e instanceof Error) return e.message || String(e);
+    try { const m = e.error?.message || e.message || e.response || (typeof e.error === 'string' ? e.error : ''); const j = JSON.stringify(e); return (m && !j.includes(m) ? m + ' ' : '') + j.slice(0, 600); } catch (x) { return String(e); }
+}
+const is429 = e => /(^|\D)429(\D|$)|too many requests|resource[ _-]?exhausted|rate[ _-]?limit/i.test(errText(e));
 function shortErr(e) {
-    const m = String(e && e.message || e || '');
+    const m = errText(e);
     if (is429(e)) return 'API 太忙了，稍后再试';
     if (/401|invalid.*key|key 无效/i.test(m)) return 'API Key 无效';
     if (/403/.test(m)) return '没有权限使用该模型';
@@ -323,7 +353,7 @@ function shortErr(e) {
     if (/5\d\d|overload/i.test(m)) return 'API 服务器出错了';
     if (/网络|network|fetch|cors/i.test(m)) return '网络连接失败';
     if (/没有返回|empty/i.test(m)) return 'API 没有返回内容';
-    if (/Base URL|模型名/.test(m)) return m.slice(0, 24);
+    if (/Base URL|模型名|不支持|正在生成/.test(m)) return m.slice(0, 30);
     return '生成失败';
 }
 async function customFetch(path, opt) {
@@ -358,39 +388,75 @@ async function llmRaw(system, user, prefill = '') {
         if (j?.error) throw new Error('API 错误：' + (j.error.message || JSON.stringify(j.error)).slice(0, 160));
         out = j?.choices?.[0]?.message?.content ?? j?.choices?.[0]?.text ?? '';
     } else {
-        const c = ctx();
+        const c = ctx(); const rl = Number(a.maxTokens) || 900;
+        const hasQ = typeof c.generateQuietPrompt === 'function', hasR = typeof c.generateRaw === 'function';
+        // 新版酒馆两者都是对象参数（解构参数的 fn.length === 0）；旧版是位置参数
+        let use = a.method === 'raw' ? (hasR ? 'raw' : hasQ ? 'quiet' : '') : (hasQ ? 'quiet' : hasR ? 'raw' : '');
+        if (!use) throw new Error('当前酒馆版本不支持后台生成，请改用自定义 API');
+        LOGC.method = use === 'quiet' ? 'generateQuietPrompt' : 'generateRaw';
         out = await quietly(async () => {
-            if (typeof c.generateRaw === 'function') {
-                return c.generateRaw.length <= 1
-                    ? await c.generateRaw({ prompt: user, systemPrompt: system, prefill })
-                    : await c.generateRaw(user, null, false, false, system, prefill);
-            }
-            if (typeof c.generateQuietPrompt === 'function') {
-                const q = system + '\n\n' + user;
-                return c.generateQuietPrompt.length <= 1 ? await c.generateQuietPrompt({ quietPrompt: q }) : await c.generateQuietPrompt(q, false, true);
-            }
-            throw new Error('当前酒馆版本不支持后台生成，请改用自定义 API');
+            GEN.self++;
+            try {
+                if (use === 'quiet') {
+                    const q = system + '\n\n' + user;
+                    return c.generateQuietPrompt.length === 0
+                        ? await c.generateQuietPrompt({ quietPrompt: q, skipWIAN: false, responseLength: rl, removeReasoning: true })
+                        : await c.generateQuietPrompt(q, false, false);
+                }
+                return c.generateRaw.length === 0
+                    ? await c.generateRaw({ prompt: user, systemPrompt: system, prefill, responseLength: rl })
+                    : await c.generateRaw(user, null, false, false, system, rl);
+            } finally { GEN.self--; GEN.lastSelf = Date.now(); }
         });
     }
+    if (out && typeof out === 'object') out = out.text || out.content || '';
     out = clean(out);
     if (!out) throw new Error('API 没有返回内容（请确认已连接 API）');
     return out;
 }
-/* 请求队列：一次只跑一个；最小间隔；429 指数退避重试 2 次；之后冷却 2 分钟（自动发推暂停） */
-const Q = { running: false, list: [], last: 0, cool: 0 };
+/* 酒馆主聊天生成状态：主聊天生成时小手机绝不发请求，等它结束 */
+const GEN = { main: false, self: 0, lastMainEnd: 0, lastSelf: 0 };
+function tavernBusy() {
+    if (GEN.main) return true;
+    try { const st = document.querySelector('#mes_stop'); if (st && GEN.self === 0 && getComputedStyle(st).display !== 'none' && st.offsetParent !== null) return true; } catch (e) { /* */ }
+    return false;
+}
+/* 调试日志：最近 30 次请求 */
+const LOGK = 'xph_debug_log';
+let LOGS = []; try { LOGS = JSON.parse(localStorage.getItem(LOGK) || '[]'); } catch (e) { LOGS = []; }
+const LOGC = { method: '' };
+function addLog(x) { LOGS.push(x); LOGS = LOGS.slice(-30); try { localStorage.setItem(LOGK, JSON.stringify(LOGS)); } catch (e) { /* */ } if (UI.sub === 'debug') render(); }
+function logText() {
+    const s = S(); const c = ctx(); let src = '';
+    try { src = (c.mainApi || '') + '/' + (c.chatCompletionSettings?.chat_completion_source || '') + ' ' + (c.chatCompletionSettings?.custom_model || c.chatCompletionSettings?.openai_model || ''); } catch (e) { /* */ }
+    return `小手机 v${VER} · 模式 ${s.api.mode}/${s.api.method} · 上下文上限 ${s.ctxTokens} · 自动发推 ${s.auto ? '开' : '关'} · 酒馆 ${src}\n` +
+        (LOGS.length ? LOGS.slice().reverse().map(l => `${new Date(l.t).toLocaleTimeString()} [${l.tag}] ${l.method} 提示≈${l.tok}tok/${l.len}字${l.method === "generateQuietPrompt" ? "(+酒馆上下文)" : ""} ${l.ms}ms ${l.ok ? '✓ ' + l.res : '✗ ' + l.err}${l.wait ? ' (等待酒馆' + Math.round(l.wait / 1000) + 's)' : ''}`).join('\n') : '（还没有请求）');
+}
+/* 请求队列：一次只跑一个；最小间隔；等待酒馆主生成结束；429 默认不自动重试（用户点重试），并冷却自动发推 */
+const Q = { running: false, list: [], last: 0, cool: 0, calls: 0 };
 const qBusy = () => Q.running || Q.list.length > 0;
-function llm(system, user, prefill = '') { return new Promise((res, rej) => { Q.list.push({ fn: () => llmRaw(system, user, prefill), res, rej }); pump(); }); }
+function llm(system, user, prefill = '', tag = '') { return new Promise((res, rej) => { Q.list.push({ system, user, prefill, tag, res, rej }); pump(); }); }
 async function pump() {
     if (Q.running) return; const it = Q.list.shift(); if (!it) return;
     Q.running = true;
     try {
+        const w0 = Date.now();
+        while (tavernBusy() && Date.now() - w0 < 300000) await sleep(500);
+        if (Date.now() - GEN.lastMainEnd < 3000) await sleep(3000 - (Date.now() - GEN.lastMainEnd));
         const gap = (Number(S().minInterval) || 0) * 1000 - (Date.now() - Q.last); if (gap > 0) await sleep(gap);
+        const wait = Date.now() - w0;
         for (let n = 0; ; n++) {
-            try { const r = await it.fn(); Q.last = Date.now(); it.res(r); break; }
-            catch (e) {
+            const t0 = Date.now(); LOGC.method = S().api.mode === 'custom' ? 'custom' : '';
+            const len = (it.system + it.user).length, tok = estTok(it.system + it.user);
+            try {
+                Q.calls++;
+                const r = await llmRaw(it.system, it.user, it.prefill); Q.last = Date.now();
+                addLog({ t: t0, tag: it.tag || '?', method: LOGC.method, len, tok, ms: Date.now() - t0, ok: true, res: r.slice(0, 40).replace(/\n/g, ' '), wait });
+                it.res(r); break;
+            } catch (e) {
                 Q.last = Date.now();
-                if (is429(e) && n < 2) { await sleep((Number(S().backoff) || 5000) * Math.pow(2, n)); continue; }
-                if (is429(e)) Q.cool = Date.now() + 120000;
+                addLog({ t: t0, tag: it.tag || '?', method: LOGC.method, len, tok, ms: Date.now() - t0, ok: false, err: errText(e).slice(0, 300), wait });
+                if (is429(e)) { Q.cool = Date.now() + 120000; if (S().retry429 && n < 1) { await sleep(20000); continue; } }
                 it.rej(e); break;
             }
         }
@@ -427,7 +493,7 @@ const chatOpen = () => UI.open && UI.tab === 'dm' && UI.sub === 'chat';
 async function genDM(at) {
     const d = D(); if (!d || busy.dm) return;
     if (at === undefined || at > d.dm.length) at = d.dm.length;
-    const anchor = d.dm[at - 1]; if (anchor) delete anchor.err;
+    const anchor = d.dm[at - 1]; if (anchor) { delete anchor.err; delete anchor.errRaw; }
     busy.dm = true; render();
     const t0 = Date.now();
     let lines = null, off = false;
@@ -438,12 +504,12 @@ async function genDM(at) {
             lastMe + '\n' + (artistOn() ? '' : ''));
         const rule = `\n【私信格式】口语短句，一条消息一行，可以发 1~4 条；不要加名字前缀和引号；不要写动作、旁白、括号心理活动。` +
             (artistOn() ? `想给对方发一张自己的画时，单独一行写 [画:id]，id 只能从这里选：${artHint()}。` : '');
-        const raw = await llm(sys + rule, `【私信记录】\n${dmHistory(hist)}\n\n请以${charName()}的身份，针对${userName()}最新的私信认真回复（只输出消息内容）：`, prefill);
+        const raw = await llm(sys + rule, `【私信记录】\n${dmHistory(hist)}\n\n请以${charName()}的身份，针对${userName()}最新的私信认真回复（只输出消息内容）：`, prefill, '私信');
         lines = raw.split(/\n+/).map(x => x.replace(new RegExp('^\\s*(' + charName().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')\\s*[:：]\\s*'), '').replace(/^["“「]|["”」]$/g, '').trim()).filter(Boolean).slice(0, 5);
         if (!lines.length) throw new Error('API 没有返回内容');
     } catch (e) {
         if (S().offline && isCX()) { lines = pick(CX_FB.dm).slice(); off = true; }
-        else { if (anchor) anchor.err = shortErr(e); busy.dm = false; save(); render(); return; }
+        else { if (anchor) { anchor.err = shortErr(e); anchor.errRaw = errText(e).slice(0, 600); } busy.dm = false; save(); render(); return; }
     }
     try {
         let p = at;
@@ -474,7 +540,7 @@ async function genTweet(trigger = '手动', manual = true) {
                 `同时写 4~5 条网友评论：粉丝、黑粉、路人都有；每条都要紧扣这条推文和配图的具体内容，各不相同、口吻各异、像真实网友，禁止「今天也来打卡」「好可爱」这类空泛套话，也不要重复${recent.length ? '之前推文里' : ''}出现过的评论；每个网友名字和 handle 都不同。` +
                 (artistOn() ? `你是会在 X 上发自己画的小画师，可以给推文配一张画，art 从以下 id 选择最贴合的一个（不配图就留空）：${artHint()}。` : 'art 字段留空。') +
                 `\n只输出 JSON：{"text":"推文","art":"id或空","comments":[{"name":"网名","handle":"英文id","type":"fan/hater/neutral","text":"评论"}]}`;
-            const raw = await llm(sys + rule, `触发：${trigger}。你最近发过：${recent.join(' / ') || '无'}（不要重复）\n请输出 JSON：`, prefill);
+            const raw = await llm(sys + rule, `触发：${trigger}。你最近发过：${recent.join(' / ') || '无'}（不要重复）\n请输出 JSON：`, prefill, '发推');
             j = parseJSON(raw);
             if (!j || !j.text) j = { text: raw.replace(/[{}"]/g, '').slice(0, 140), art: '', comments: [] };
         } catch (e) {
@@ -509,13 +575,13 @@ async function flushReplies() {
                 return `#${i + 1} 推文（${j.tw.by === 'c' ? '你发的' : userName() + '发的'}${j.tw.img ? '，附图：' + (ART_TAGS[j.tw.img.replace('art:', '')] || '图片') : ''}）：${j.tw.text}\n评论区：\n${th}\n→ 需要你回复 ${userName()} 的这条评论：「${j.cm.text}」`;
             }).join('\n\n');
             const { sys, prefill } = await baseSys(`你在 X（推特）评论区回复${userName()}。`, '评论回复', jobs.map(j => j.cm.text).join(' '));
-            const raw = await llm(sys + `\n【评论回复】针对每条评论的具体内容认真接话（可以害羞、反驳、撒娇、自嘲，按人设来），1~3 句，不加名字前缀。只输出 JSON：{"replies":[{"n":1,"text":"回复"}]}`, blocks + '\n\n请输出 JSON：', prefill);
+            const raw = await llm(sys + `\n【评论回复】针对每条评论的具体内容认真接话（可以害羞、反驳、撒娇、自嘲，按人设来），1~3 句，不加名字前缀。只输出 JSON：{"replies":[{"n":1,"text":"回复"}]}`, blocks + '\n\n请输出 JSON：', prefill, '评论回复');
             const j = parseJSON(raw);
             replies = j && Array.isArray(j.replies) ? j.replies : (jobs.length === 1 ? [{ n: 1, text: raw.split('\n').filter(Boolean)[0] }] : null);
             if (!replies || !replies.length) throw new Error('API 没有返回内容');
         } catch (e) {
             if (S().offline && isCX()) { replies = jobs.map((_, i) => ({ n: i + 1, text: pick(CX_FB.reply) })); off = true; }
-            else { jobs.forEach(j => { j.cm.pending = false; j.cm.err = shortErr(e); }); save(); render(); return; }
+            else { jobs.forEach(j => { j.cm.pending = false; j.cm.err = shortErr(e); j.cm.errRaw = errText(e).slice(0, 600); }); save(); render(); return; }
         }
         for (let i = 0; i < jobs.length; i++) {
             const { tw, cm } = jobs[i]; const r = replies.find(x => Number(x.n) === i + 1) || replies[i];
@@ -537,12 +603,12 @@ async function genOnUserTweet(tw) {
     try {
         const { sys, prefill } = await baseSys(`${userName()}在 X（推特）发了一条推文，你和网友在下面评论。`, '评论用户推文', tw.text || '');
         j = parseJSON(await llm(sys + `\n【输出】只输出 JSON：{"char":"${charName()}的评论（紧扣推文内容，按人设，1~3 句；不想评论可留空）","comments":[{"name":"网名","handle":"英文id","type":"fan/hater/neutral","text":"评论"}]}。网友评论 2~4 条，各不相同、具体、像真实网友，不要空泛套话。`,
-            `推文：${tw.text || ''}${tw.img ? '（附图）' : ''}\n请输出 JSON：`, prefill));
+            `推文：${tw.text || ''}${tw.img ? '（附图）' : ''}\n请输出 JSON：`, prefill, '推文评论'));
         if (!j) throw new Error('API 没有返回内容');
     } catch (e) {
         tw.pending = false;
         if (S().offline) { tw.comments.push(...fbComments(2, tw.comments)); }
-        else tw.err = shortErr(e);
+        else { tw.err = shortErr(e); tw.errRaw = errText(e).slice(0, 600); }
         save(); render(); return;
     }
     const cs = dedupeComments((Array.isArray(j.comments) ? j.comments : []).slice(0, 5).map(c => ({ id: uid(), who: fanFrom(c), text: String(c.text || '').trim(), ts: Date.now(), likes: rnd(0, 20) })), tw.comments);
@@ -612,7 +678,8 @@ function avImg(src, cls = '', act = '') { return `<img class="xph-av ${cls}" src
 function whoAv(w) { if (w.me === 'c') return charAv(); if (w.me === 'u') return meAv(); return letterAv(w.n, w.c || '#9ca3af'); }
 function tweetAuthor(t) { return t.by === 'u' ? { n: userName(), h: meHandle(), me: 'u' } : { n: charDisp(), h: charHandle(), me: 'c', v: true }; }
 function linkify(t) { return esc(t).replace(/(#[^\s#]+)/g, '<span class="xph-link">$1</span>').replace(/(@\w+)/g, '<span class="xph-link">$1</span>'); }
-const errLine = (reason, act, attrs = '') => `<button class="xph-err" data-a="${act}" ${attrs}>发送失败 · 点我重试<span>${esc(reason || '')}</span></button>`;
+const errLine = (reason, act, attrs = '', raw = '') => `<div class="xph-errw"><button class="xph-err" data-a="${act}" ${attrs}>发送失败 · 点我重试<span>${esc(reason || '')}</span></button>` +
+    (raw ? `<button class="xph-errd" data-a="errdet">详情</button><pre class="xph-errraw" hidden>${esc(raw)}</pre>` : '') + `</div>`;
 
 function tweetHTML(t, detail = false) {
     const a = tweetAuthor(t);
@@ -623,7 +690,7 @@ function tweetHTML(t, detail = false) {
         <button class="xph-act lk ${t.liked ? 'on' : ''}" data-a="like" data-id="${t.id}">${ic('heart')}<span>${fmtN(t.likes)}</span></button>
         <button class="xph-act">${ic('views')}<span>${fmtN(t.views)}</span></button></div>`;
     const off = t.off ? '<span class="xph-off">离线回复</span>' : '';
-    const st = t.pending ? `<div class="xph-g xph-small xph-pend">评论加载中…</div>` : t.err ? errLine(t.err, 'retryt', `data-id="${t.id}"`) : '';
+    const st = t.pending ? `<div class="xph-g xph-small xph-pend">评论加载中…</div>` : t.err ? errLine(t.err, 'retryt', `data-id="${t.id}"`, t.errRaw) : '';
     if (detail) return `<div class="xph-detail"><div class="xph-row">${avImg(whoAv(a), '', a.me === 'c' ? 'goprofile' : '')}<div class="xph-nm"><b>${esc(a.n)}${a.v ? VERI : ''}</b><span class="xph-g">@${esc(a.h)}</span></div></div>
         <div class="xph-text big">${linkify(t.text)}</div>${img}<div class="xph-g xph-meta">${clock(t.ts)} · ${new Date(t.ts).toLocaleDateString('zh-CN')} · <b>${fmtN(t.views)}</b> 查看 ${off}</div>${acts}${st}</div>`;
     return `<article class="xph-post" data-a="open" data-id="${t.id}">${avImg(whoAv(a), '', a.me === 'c' ? 'goprofile' : '')}<div class="xph-pb">
@@ -632,7 +699,7 @@ function tweetHTML(t, detail = false) {
 }
 function commentHTML(c, tw) {
     const w = c.who;
-    const st = c.pending ? `<div class="xph-g xph-small xph-pend">${esc(charDisp())} 正在输入…</div>` : c.err ? errLine(c.err, 'retryc', `data-tw="${tw.id}" data-cm="${c.id}"`) : '';
+    const st = c.pending ? `<div class="xph-g xph-small xph-pend">${esc(charDisp())} 正在输入…</div>` : c.err ? errLine(c.err, 'retryc', `data-tw="${tw.id}" data-cm="${c.id}"`, c.errRaw) : '';
     return `<div class="xph-post xph-cm">${avImg(whoAv(w))}<div class="xph-pb"><div class="xph-ph"><b>${esc(w.n)}</b>${w.me === 'c' ? VERI : ''}<span class="xph-g">@${esc(w.h)} · ${fmtT(c.ts)}</span></div>
         <div class="xph-g xph-re">回复 <span class="xph-link">@${esc(c.re || tweetAuthor(tw).h)}</span></div><div class="xph-text">${linkify(c.text)}</div>${c.off ? '<span class="xph-off">离线回复</span>' : ''}${st}</div></div>`;
 }
@@ -708,11 +775,11 @@ function dmMsgsHTML(d) {
     const vis = d.dm;
     return vis.map((m, i) => {
         const day = new Date(m.ts).toLocaleDateString('zh-CN'); const sep = day !== prevDay ? `<div class="xph-day">${day}</div>` : ''; prevDay = day;
-        if (m.recalled) return sep + `<div class="xph-sys">${m.from === 'me' ? '你' : esc(charDisp())}撤回了一条消息</div>` + (m.err ? `<div class="xph-errrow out">${errLine(m.err, 'retry', `data-mid="${m.id}"`)}</div>` : '');
+        if (m.recalled) return sep + `<div class="xph-sys">${m.from === 'me' ? '你' : esc(charDisp())}撤回了一条消息</div>` + (m.err ? `<div class="xph-errrow out">${errLine(m.err, 'retry', `data-mid="${m.id}"`, m.errRaw)}</div>` : '');
         const out = m.from === 'me'; let j = i + 1; while (vis[j] && vis[j].recalled) j++; const next = vis[j]; const tail = !next || next.from !== m.from || next.ts - m.ts > 300000 || !!next.q;
         const body = m.img ? `<img class="xph-dimg" src="${esc(imgSrc(m.img))}" data-a="view" data-src="${esc(m.img)}" data-mid="${m.id}" alt="">` : `<div class="xph-bub ${out ? 'out' : 'in'}" data-mid="${m.id}">${esc(m.text)}</div>`;
         const meta = [m.react ? `<span class="xph-react">${m.react}</span>` : '', m.off ? '<span class="xph-off">离线回复</span>' : '', tail ? `<span class="xph-g xph-mt">${clock(m.ts)}</span>` : ''].join('');
-        const err = m.err ? errLine(m.err, 'retry', `data-mid="${m.id}"`) : '';
+        const err = m.err ? errLine(m.err, 'retry', `data-mid="${m.id}"`, m.errRaw) : '';
         return sep + `<div class="xph-msg ${out ? 'out' : 'in'} ${tail ? 'tail' : ''}" data-mid="${m.id}">${tail ? avImg(out ? meAv() : charAv(), 'dav') : '<i class="xph-avsp"></i>'}<div class="xph-mcol">${m.q ? quoteBox(m.q) : ''}${body}${meta ? `<div class="xph-meta2">${meta}</div>` : ''}${err}</div></div>`;
     }).join('') + (busy.dm ? `<div class="xph-msg in tail">${avImg(charAv(), 'dav')}<div class="xph-mcol"><div class="xph-bub in xph-typing"><i></i><i></i><i></i></div><span class="xph-g xph-mt">正在输入…</span></div></div>` : '');
 }
@@ -763,7 +830,12 @@ function viewSettings() {
         <label>模型<div class="xph-rowb"><input id="xph-model" value="${esc(a.model)}" placeholder="模型名" list="xph-models"><button class="xph-btn ol" data-a="models">获取</button></div><datalist id="xph-models"></datalist><select id="xph-msel" hidden></select></label>
         <label>温度 <span id="xph-tv">${a.temp}</span><input id="xph-temp" type="range" min="0" max="2" step="0.05" value="${a.temp}"></label>
         <label>最大回复长度（tokens）<input id="xph-mt" type="number" min="100" max="4000" value="${a.maxTokens}"></label></div>
-        <div class="xph-rowb"><button class="xph-btn ol" data-a="test">测试连接</button><span class="xph-g" id="xph-tres"></span></div>
+        <div class="xph-tav" ${a.mode === 'custom' ? 'hidden' : ''}><label>调用方式<div class="xph-seg"><button class="${a.method !== 'raw' ? 'on' : ''}" data-a="method" data-v="quiet">和主聊天相同（推荐）</button><button class="${a.method === 'raw' ? 'on' : ''}" data-a="method" data-v="raw">精简提示（省额度）</button></div></label>
+        <p class="xph-g xph-small">「和主聊天相同」走 generateQuietPrompt，带上酒馆的预设、角色卡和聊天记录；「精简提示」走 generateRaw，只发小手机自己拼的提示（受下方上限约束），更省 token。</p></div>
+        <label>提示词上限（约 tokens，精简/自定义模式）<input id="xph-ctx" type="number" min="800" max="32000" step="100" value="${s.ctxTokens}"></label>
+        <label class="xph-sw"><span>遇到 429 时自动重试一次（默认关：额度用尽时重试只会更糟，点「重试」即可）</span><input type="checkbox" id="xph-r429" ${s.retry429 ? 'checked' : ''}></label>
+        <div class="xph-rowb"><button class="xph-btn ol" data-a="test">测试连接</button><button class="xph-btn ol" data-a="godebug">调试日志</button></div>
+        <pre class="xph-g xph-small xph-tres" id="xph-tres"></pre>
         <h4>回复</h4>
         <label>回复长度<div class="xph-seg">${[['short', '短'], ['mid', '中'], ['long', '长']].map(([k, n]) => `<button class="${s.replyLen === k ? 'on' : ''}" data-a="rlen" data-v="${k}">${n}</button>`).join('')}</div></label>
         <label>额外提示词（会加进所有小手机生成里）<textarea id="xph-extra" rows="3" placeholder="例如：多用颜文字；称呼我为宝宝">${esc(s.extra)}</textarea></label>
@@ -774,7 +846,7 @@ function viewSettings() {
         <div class="xph-li xph-set" data-a="gopresets">${ic('list')}<div class="xph-bd"><b>选择预设</b><div class="xph-g xph-small">${s.presets.length ? esc(s.presets.join('、')) : '未选择'}</div></div>${ic('chev')}</div>
         <div class="xph-li xph-set" data-a="gowi">${ic('book')}<div class="xph-bd"><b>世界书</b><div class="xph-g xph-small">${wiCount(d) ? `已勾选 ${wiCount(d)} 个条目（当前角色）` : '未选择：自动读取酒馆当前激活的世界书'}</div></div>${ic('chev')}</div>
         <h4>自动发推</h4>
-        <label class="xph-sw"><span>酒馆角色回复后偶尔自动发推（忙碌或 API 限流时自动跳过）</span><input type="checkbox" id="xph-auto" ${s.auto ? 'checked' : ''}></label>
+        <label class="xph-sw"><span>酒馆角色回复后偶尔自动发推（默认关；主聊天生成后 60 秒内不会发，忙碌或限流时跳过）</span><input type="checkbox" id="xph-auto" ${s.auto ? 'checked' : ''}></label>
         <label>发推概率 <span id="xph-pv">${s.prob}%</span><input id="xph-prob" type="range" min="0" max="100" step="5" value="${s.prob}"></label>
         <label>冷却（分钟）<input id="xph-cd" type="number" min="0" max="600" value="${s.cooldownMin}"></label>
         <label class="xph-sw"><span>画师模式（推文可以配画；迟宵自动开启）</span><input type="checkbox" id="xph-artist" ${s.artist ? 'checked' : ''}></label>
@@ -785,6 +857,10 @@ function viewSettings() {
         <div class="xph-rowb"><button class="xph-btn ol" data-a="export">${ic('dl')}导出</button><button class="xph-btn ol" data-a="import">导入</button><button class="xph-btn ol warn" data-a="clear">${ic('trash')}清空</button></div>
         <p class="xph-g xph-small">数据按角色分别保存在本地扩展设置中。v${VER}</p>
     </div>`;
+}
+function viewDebug() {
+    return `<div class="xph-bar"><button class="xph-ib" data-a="back">${ic('back')}</button><b class="xph-h2">调试日志</b><span class="xph-sp"></span><button class="xph-btn ol" data-a="copylog">复制</button><button class="xph-btn ol" data-a="clearlog">清空</button></div>
+    <div class="xph-scroll xph-form"><p class="xph-g xph-small">最近 30 次请求（新的在上）。遇到问题请复制或截图发给作者。</p><pre class="xph-log" id="xph-log">${esc(logText())}</pre></div>`;
 }
 function viewPresets() {
     const s = S(); const all = UI.presetList;
@@ -843,6 +919,7 @@ function buildView() {
     const d = D();
     if (UI.sub === 'settings') return viewSettings();
     if (UI.sub === 'presets') return viewPresets();
+    if (UI.sub === 'debug') return viewDebug();
     if (!d) return barHTML('') + `<div class="xph-scroll"><div class="xph-empty"><b>还没有打开角色</b><span>先在酒馆里打开一个角色聊天，小手机会变成 TA 的 X。</span></div></div>`;
     if (UI.sub === 'wi') return viewWI(d);
     if (UI.sub === 'tweet') return viewTweet(d) + navHTML();
@@ -1007,7 +1084,7 @@ async function onClick(e) {
         case 'expand': setMode(true); break;
         case 'shrink': setMode(false); break;
         case 'tab': UI.drawer = false; UI.tab = t.dataset.t; UI.sub = null; render(); break;
-        case 'back': UI.sub = UI.sub === 'settings' ? (UI.prevSub || null) : (UI.sub === 'presets' || UI.sub === 'wi') ? 'settings' : (UI.sub === 'profile' && UI.prevSub2) ? UI.prevSub2 : null; if (UI.sub !== 'settings') UI.prevSub = null; UI.prevSub2 = null; render(); break;
+        case 'back': UI.sub = UI.sub === 'settings' ? (UI.prevSub || null) : (UI.sub === 'presets' || UI.sub === 'wi' || UI.sub === 'debug') ? 'settings' : (UI.sub === 'profile' && UI.prevSub2) ? UI.prevSub2 : null; if (UI.sub !== 'settings') UI.prevSub = null; UI.prevSub2 = null; render(); break;
         case 'settings': UI.drawer = false; if (UI.sub !== 'settings') UI.prevSub = UI.sub; UI.sub = 'settings'; render(); break;
         case 'drawer': UI.drawer = true; render(); break;
         case 'closedrawer': UI.drawer = false; render(); break;
@@ -1039,7 +1116,7 @@ async function onClick(e) {
             while (e0 < d.dm.length - 1 && d.dm[e0 + 1].from === 'c' && !d.dm[e0 + 1].recalled) e0++;
             d.dm.splice(s0, e0 - s0 + 1); save(); render(); genDM(s0); break;
         }
-        case 'retry': { const i = d.dm.findIndex(x => x.id === t.dataset.mid); if (i >= 0) { delete d.dm[i].err; genDM(i + 1); } break; }
+        case 'retry': { const i = d.dm.findIndex(x => x.id === t.dataset.mid); if (i >= 0) { delete d.dm[i].err; delete d.dm[i].errRaw; genDM(i + 1); } break; }
         case 'retryc': { const tw = d.tweets.find(x => x.id === t.dataset.tw); const cm = tw && tw.comments.find(c => c.id === t.dataset.cm); if (cm) queueCharReply(tw, cm); break; }
         case 'retryt': { const tw = d.tweets.find(x => x.id === t.dataset.id); if (tw) genOnUserTweet(tw); break; }
         case 'comment': {
@@ -1085,10 +1162,17 @@ async function onClick(e) {
             t.disabled = false; t.textContent = '获取'; break;
         }
         case 'test': {
-            readSettingsForm(); const res = ROOT.querySelector('#xph-tres'); res.textContent = '测试中…';
-            try { const r = await llm('你是连接测试助手。', '请只回复：连接成功'); res.textContent = '✓ ' + r.slice(0, 30); } catch (err) { res.textContent = '✗ ' + shortErr(err) + '：' + String(err.message).slice(0, 80); }
-            break;
+            readSettingsForm(); save(); const res = ROOT.querySelector('#xph-tres'); if (t.disabled) break; t.disabled = true;
+            res.textContent = tavernBusy() ? '等待酒馆主聊天生成结束…' : '测试中…'; const t0 = Date.now();
+            try { const r = await llm('这是一次连接测试。', '请只回复四个字：连接成功', '', '测试'); res.textContent = `✓ 成功（${Date.now() - t0}ms，${LOGS.length ? LOGS[LOGS.length - 1].method : ''}）：${r.slice(0, 60)}`; }
+            catch (err) { res.textContent = '✗ ' + shortErr(err) + '\n原始错误：' + errText(err).slice(0, 400); }
+            t.disabled = false; break;
         }
+        case 'method': readSettingsForm(); S().api.method = t.dataset.v; save(); render(); break;
+        case 'godebug': readSettingsForm(); UI.sub = 'debug'; render(); break;
+        case 'copylog': { const tx = logText(); try { await navigator.clipboard.writeText(tx); toast('已复制', 'success'); } catch (err) { const r = document.createRange(); const el = ROOT.querySelector('#xph-log'); r.selectNodeContents(el); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); toast('请长按复制选中的文字', 'info'); } break; }
+        case 'clearlog': LOGS = []; try { localStorage.removeItem(LOGK); } catch (err) { /* */ } render(); break;
+        case 'errdet': { const pre = t.nextElementSibling; if (pre) { pre.hidden = !pre.hidden; t.textContent = pre.hidden ? '详情' : '收起'; } break; }
         case 'savesettings': readSettingsForm(); save(); toast('设置已保存', 'success'); UI.sub = UI.prevSub || null; UI.prevSub = null; render(); break;
         case 'export': {
             const blob = new Blob([JSON.stringify({ app: 'x-phone', ver: 1, char: charName(), data: d }, null, 1)], { type: 'application/json' });
@@ -1108,6 +1192,7 @@ function readSettingsForm() {
     if (q('xph-url')) { a.url = q('xph-url').value.trim(); a.key = q('xph-key').value.trim(); a.model = q('xph-model').value.trim(); a.temp = Number(q('xph-temp').value); a.maxTokens = Number(q('xph-mt').value) || 900; }
     s.auto = q('xph-auto').checked; s.prob = Number(q('xph-prob').value); s.cooldownMin = Math.max(0, Number(q('xph-cd').value) || 0); s.artist = q('xph-artist').checked;
     s.meHandle = q('xph-mh').value.replace(/[^\w]/g, '');
+    if (q('xph-ctx')) s.ctxTokens = Math.max(800, Math.min(32000, Number(q('xph-ctx').value) || 3000)); if (q('xph-r429')) s.retry429 = q('xph-r429').checked;
     s.extra = q('xph-extra').value; s.minInterval = Math.max(0, Number(q('xph-mi').value) || 0); s.offline = q('xph-off').checked; s.usePresets = q('xph-usep').checked;
 }
 function showViewer(src) {
@@ -1171,13 +1256,22 @@ function settingsPanel() {
 }
 
 /* ---------------- 酒馆事件 ---------------- */
+let autoTimer = null;
 function onAIMessage() {
-    const s = S(); const d = D(); if (!d || !s.auto) return;
+    GEN.lastMainEnd = Math.max(GEN.lastMainEnd, Date.now());
+    const s = S(); const d = D(); if (!d || !s.auto || autoTimer) return;
     if (qBusy() || busy.tweet || busy.dm || Date.now() < Q.cool) return; // 忙或刚被限流：这次跳过
-    if (d.lastTweet && Date.now() - d.lastTweet < (Number(s.cooldownMin) || 0) * 60000) return;
+    if (d.lastTweet && Date.now() - d.lastTweet < Math.max(10, Number(s.cooldownMin) || 0) * 60000) return;
     if (Math.random() * 100 >= s.prob) return;
-    d.lastTweet = Date.now(); save();
-    setTimeout(() => { if (!qBusy() && Date.now() >= Q.cool) genTweet('酒馆剧情刚更新', false); }, 4000);
+    const fire = () => {
+        autoTimer = null; const s2 = S();
+        if (!s2.auto || !D()) return;
+        const since = Date.now() - GEN.lastMainEnd;
+        if (tavernBusy() || since < 60000) { autoTimer = setTimeout(fire, Math.max(5000, 60000 - since)); return; } // 主聊天生成后 60 秒内不发
+        if (qBusy() || busy.tweet || busy.dm || Date.now() < Q.cool) return;
+        D().lastTweet = Date.now(); save(); genTweet('酒馆剧情刚更新', false);
+    };
+    autoTimer = setTimeout(fire, 60000);
 }
 
 function init() {
@@ -1185,8 +1279,17 @@ function init() {
     S(); buildRoot(); buildFab(); updFab();
     try { settingsPanel(); } catch (e) { /* */ }
     const c = ctx(); const ev = c.eventSource, et = c.event_types || c.eventTypes || {};
-    if (ev && et.MESSAGE_RECEIVED) ev.on(et.MESSAGE_RECEIVED, () => { try { onAIMessage(); } catch (e) { console.warn('[小手机]', e); } });
-    if (ev && et.CHAT_CHANGED) ev.on(et.CHAT_CHANGED, () => { UI.sub = null; UI.quote = null; UI.sheet = null; render(); updFab(); });
-    window.XPhone = { open: () => openPhone(true), close: () => openPhone(false), tweet: () => genTweet('手动'), _ui: UI, _q: Q, version: VER };
+    // 防止重复注册（脚本被重新加载时先移除旧监听）
+    const H = window.__xphHandlers || {}; if (ev && typeof ev.removeListener === 'function') for (const k in H) { try { ev.removeListener(et[k], H[k]); } catch (e) { /* */ } }
+    const NH = {
+        MESSAGE_RECEIVED: () => { try { onAIMessage(); } catch (e) { console.warn('[小手机]', e); } },
+        CHAT_CHANGED: () => { UI.sub = null; UI.quote = null; UI.sheet = null; clearTimeout(autoTimer); autoTimer = null; render(); updFab(); },
+        GENERATION_STARTED: (type, opt, dry) => { if (dry || GEN.self > 0 || type === 'quiet') return; GEN.main = true; },
+        GENERATION_ENDED: () => { if (GEN.self > 0) return; GEN.main = false; GEN.lastMainEnd = Date.now(); },
+        GENERATION_STOPPED: () => { if (GEN.self > 0) return; GEN.main = false; GEN.lastMainEnd = Date.now(); },
+    };
+    if (ev) for (const k in NH) if (et[k]) ev.on(et[k], NH[k]);
+    window.__xphHandlers = NH;
+    window.XPhone = { open: () => openPhone(true), close: () => openPhone(false), tweet: () => genTweet('手动'), _ui: UI, _q: Q, _gen: GEN, log: () => logText(), version: VER };
 }
 if (window.jQuery) jQuery(init); else if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();

@@ -305,3 +305,8 @@
 #xph-root .xph-wtools input{flex:1;min-width:0;height:34px;padding:4px 10px;border-radius:999px}
 #xph-root .xph-wtools .xph-btn{height:32px;padding:0 10px;font-size:13px}
 #xph-root .xph-pad{padding:6px 0 6px 30px}
+#xph-root .xph-errw{display:flex;flex-direction:column;align-items:inherit}
+#xph-root .xph-msg.out .xph-errw,#xph-root .xph-errrow .xph-errw{align-items:flex-end}
+#xph-root .xph-errd{align-self:inherit;font-size:11px;color:#1d9bf0;padding:2px 0;background:none;border:0}
+#xph-root .xph-errraw,#xph-root .xph-log,#xph-root .xph-tres{white-space:pre-wrap;word-break:break-all;user-select:text;-webkit-user-select:text;font:11px/15px ui-monospace,Menlo,monospace;margin:4px 0}
+#xph-root .xph-errraw,#xph-root .xph-log{background:rgba(127,127,127,.12);border-radius:8px;padding:8px;color:inherit;max-width:100%}
