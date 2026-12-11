@@ -1,7 +1,8 @@
-// 角色小手机 · X —— SillyTavern / TauriTavern 前端扩展
-// 仿 X(推特) 的角色手机：时间线、角色主页、私信、通知；自动发推；画廊；自定义 API
+// 角色小手机 · X —— SillyTavern / TauriTavern 前端扩展  v1.1.0
+// 仿 X(推特) 的角色手机：时间线、搜索、社群、通知、私信；小窗；长按操作；请求队列与 429 处理；预设/世界书注入
 import './art.js';
 
+const VER = '1.1.0';
 const MOD = 'x_phone';
 const ART = window.Art;
 
@@ -11,8 +12,10 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<':
 const rnd = (a, b) => Math.floor(a + Math.random() * (b - a + 1));
 const pick = a => a[Math.floor(Math.random() * a.length)];
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 function hash(s) { let h = 2166136261; s = String(s); for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
-function toast(msg, kind = 'info') { try { if (window.toastr) return window.toastr[kind](msg, '小手机'); } catch (e) { /* */ } console.log('[小手机]', msg); }
+function toast(msg, kind = 'info') { try { if (window.toastr) return window.toastr[kind](msg, '小手机', { timeOut: 2200 }); } catch (e) { /* */ } console.log('[小手机]', msg); }
 function fmtN(n) { n = n || 0; return n >= 10000 ? (n / 10000).toFixed(1).replace(/\.0$/, '') + '万' : String(n); }
 function fmtT(ts) {
     const d = (Date.now() - ts) / 1000;
@@ -20,31 +23,52 @@ function fmtT(ts) {
     const t = new Date(ts); return (t.getMonth() + 1) + '月' + t.getDate() + '日';
 }
 function clock(ts) { const t = new Date(ts); return String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0'); }
+const normT = t => String(t || '').replace(/[\s\p{P}\p{S}]/gu, '').toLowerCase();
 
+/* X 风格细线图标；tab 图标有描边/实心两套 */
 const I = {
     back: '<path d="M20 12H5M11 5l-7 7 7 7"/>',
     reply: '<path d="M4 11.5C4 7.4 7.4 4.5 12 4.5h1c4 0 7 3 7 6.8 0 4-3.2 6.7-7.5 6.7H12l-5 3v-3.6C5.2 16.2 4 14 4 11.5z"/>',
     rt: '<path d="M5 9V7.5A2.5 2.5 0 0 1 7.5 5H17M14 2l3 3-3 3M19 15v1.5a2.5 2.5 0 0 1-2.5 2.5H7M10 22l-3-3 3-3"/>',
     heart: '<path d="M12 20s-7.5-4.4-8.6-9.6C2.7 7 5 4.5 7.8 4.5c1.8 0 3.2 1 4.2 2.5 1-1.5 2.4-2.5 4.2-2.5 2.8 0 5.1 2.5 4.4 5.9C19.5 15.6 12 20 12 20z"/>',
     views: '<path d="M5 20V12M10 20V5M15 20v-9M20 20V8"/>',
-    home: '<path d="M3.5 10.5 12 3.5l8.5 7V20a1 1 0 0 1-1 1h-5v-6h-5v6h-5a1 1 0 0 1-1-1z"/>',
-    bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5a2.2 2.2 0 0 0 4 0"/>',
-    mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3.5 6 8.5 7 8.5-7"/>',
     user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
-    plus: '<path d="M12 5v14M5 12h14"/>', x: '<path d="M6 6l12 12M18 6 6 18"/>',
-    img: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="m4 18 5.5-5 4 3.5 2.5-2 4 3.5"/>',
+    x: '<path d="M6 6l12 12M18 6 6 18"/>',
+    img: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="m4 18 5.5-5 4 3.5 2.5-2 4 3.5"/>',
+    gif: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M10 10H8.2c-.7 0-1.2.5-1.2 1.2v1.6c0 .7.5 1.2 1.2 1.2h.6c.7 0 1.2-.5 1.2-1.2V12H8.8M12.5 10v4M15.5 14v-4H18M15.5 12h2"/>',
+    emoji: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 14.2c.9 1.3 2.1 2 3.5 2s2.6-.7 3.5-2"/><circle cx="9.2" cy="10" r=".9" fill="currentColor"/><circle cx="14.8" cy="10" r=".9" fill="currentColor"/>',
     gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
     min: '<path d="M5 12h14"/>', send: '<path d="M4 12 20 4l-6 16-3-7z"/><path d="m11 13 9-9"/>',
     cam: '<path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
     feather: '<path d="M20 4c-7 0-12 5-13 12l-2 4M7 16c5 0 9-3 10-8"/>',
     cal: '<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
-    phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
     trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>', dl: '<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 20h14"/>',
     spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>',
+    info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.6v.2"/>',
+    expand: '<path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/>',
+    shrink: '<path d="M4 14h6v6M20 10h-6V4M14 10l6.5-6.5M10 14l-6.5 6.5"/>',
+    copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+    undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+    regen: '<path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/>',
+    quote: '<path d="M10 11H6.5A2.5 2.5 0 0 1 9 8.5V7a4 4 0 0 0-4 4v5h5zM20 11h-3.5A2.5 2.5 0 0 1 19 8.5V7a4 4 0 0 0-4 4v5h5z"/>',
+    list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
+    book: '<path d="M5 4.5h11a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/>',
+    chev: '<path d="m9 6 6 6-6 6"/>',
 };
 const ic = (n, c = '') => '<svg class="xi ' + c + '" viewBox="0 0 24 24">' + I[n] + '</svg>';
+const TAB_IC = {
+    home: ['<path d="M3.5 10.2 12 3.3l8.5 6.9V20.5h-5.6v-6.3H9.1v6.3H3.5z"/>', '<path class="f" d="M3.5 10.2 12 3.3l8.5 6.9V20.5h-5.6v-6.3H9.1v6.3H3.5z"/>'],
+    search: ['<circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/>', '<circle cx="10.5" cy="10.5" r="6.5" stroke-width="2.6"/><path d="m15.5 15.5 5 5" stroke-width="2.6"/>'],
+    comm: ['<circle cx="9" cy="8.5" r="3.4"/><path d="M2.8 19.5c.6-3.6 3.1-5.6 6.2-5.6s5.6 2 6.2 5.6z"/><path d="M15.2 5.4a3.3 3.3 0 1 1 1.4 6.3M17.5 13.9c2 .5 3.4 2.3 3.8 5.6h-3.2"/>',
+        '<circle class="f" cx="9" cy="8.5" r="3.4"/><path class="f" d="M2.8 19.5c.6-3.6 3.1-5.6 6.2-5.6s5.6 2 6.2 5.6z"/><path d="M15.2 5.4a3.3 3.3 0 1 1 1.4 6.3M17.5 13.9c2 .5 3.4 2.3 3.8 5.6h-3.2"/>'],
+    notif: ['<path d="M5.5 17V11a6.5 6.5 0 0 1 13 0v6l1.6 1.8H3.9zM9.8 21a2.3 2.3 0 0 0 4.4 0"/>', '<path class="f" d="M5.5 17V11a6.5 6.5 0 0 1 13 0v6l1.6 1.8H3.9zM9.8 21a2.3 2.3 0 0 0 4.4 0"/>'],
+    dm: ['<rect x="3" y="5" width="18" height="14" rx="2.2"/><path d="m3.5 6.5 8.5 6.5 8.5-6.5"/>', '<rect class="f" x="3" y="5" width="18" height="14" rx="2.2"/><path stroke="#fff" d="m4.5 7 7.5 5.8L19.5 7"/>'],
+};
+const tabIc = (t, on) => '<svg class="xi xt" viewBox="0 0 24 24">' + TAB_IC[t][on ? 1 : 0] + '</svg>';
 const XLOGO = '<svg class="xlogo" viewBox="0 0 24 24"><path fill="currentColor" d="M18.2 2.3h3.4l-7.4 8.4 8.7 11.5h-6.8l-5.3-7-6.1 7H1.3l7.9-9L.9 2.3h7l4.8 6.4zm-1.2 17.9h1.9L7.1 4.2H5.1z"/></svg>';
 const VERI = '<svg class="xveri" viewBox="0 0 22 22"><path fill="#1d9bf0" d="M20.4 11c0-1.4-.8-2.6-2-3.2.4-1.3.2-2.7-.8-3.6-1-1-2.4-1.3-3.6-.9C13.5 2.1 12.3 1.3 11 1.3S8.5 2.1 7.9 3.3c-1.3-.4-2.7-.1-3.6.9-1 1-1.2 2.3-.8 3.6C2.3 8.4 1.5 9.6 1.5 11s.8 2.6 2 3.2c-.4 1.3-.1 2.7.8 3.6 1 1 2.4 1.2 3.6.8.6 1.2 1.8 2 3.1 2s2.6-.8 3.2-2c1.3.4 2.7.2 3.6-.8 1-1 1.2-2.3.8-3.6 1.2-.6 2-1.8 2-3.2z"/><path fill="#fff" d="m9.6 14.9-3.4-3.4 1.3-1.3 2.1 2.1 4.8-5.2 1.4 1.3z"/></svg>';
+const REACTS = ['❤️', '😂', '😲', '😢', '🔥', '👍', '👎'];
+const EMOJIS = '😀😂🥹😊😍🥰😘😭😢😤😳🙄😴🤔🤗🫠😶‍🌫️😇🙃😏👍👎👏🙏💪🫶❤️💔✨🔥🌙⭐❄️☃️🎄🐱🐴🌊🎹🎸🍰🍵☕🌸💤💬'.match(/\p{Extended_Pictographic}(\u200d\p{Extended_Pictographic}|\ufe0f)*/gu) || [];
 
 /* 画作标签（供 API 选图） */
 const ART_TAGS = {
@@ -58,27 +82,35 @@ const ART_LIST = (ART && ART.all) ? ART.all.filter(n => ART_TAGS[n]) : [];
 const artUrl = n => (ART && ART.has(n)) ? ART.url(n) : '';
 const imgSrc = v => !v ? '' : v.startsWith('art:') ? artUrl(v.slice(4)) : v;
 
-/* 迟宵人设（API 失败时兜底 / 卡太短时补充） */
+/* 迟宵人设（卡太短时补充；离线回复仅在用户开启时使用） */
 const CX_PERSONA = `迟宵，34岁男，烛夜资本董事长；及腰黑长直，细长上挑眼，左嘴角下有痣。温润儒雅、高情商、边界分明的"黑心莲"。恋爱后黏人、爱哭、撒娇、老婆奴、患得患失；占有欲强但克制。线上话少。小癖好：X 小画师「初雪」（画很烂、黑粉多，以为没人知道）；把讨厌的人画成QQ人再烧掉；做饭难吃但坚持；杯里养海藻球（其实是塑料的）。喜欢小猫、马、端游、护发、古典乐和摇滚；怕黑怕鬼，夜里开暖黄灯；不会喝酒。难过时去海边看海抽烟。`;
 const CX_FB = {
-    dm: [['在。', '刚开完会。'], ['想你了。'], ['宝宝……', '抱抱。'], ['乖，等我回家。'], ['今天吃饭了没'], ['嗯。', '我在听。'], ['灯开着呢，不怕。']],
-    tweet: [['今天画了一张。画得不好，但想发。', 'cat_sleep'], ['加班到很晚。灯开着。', 'lamp'], ['海藻球今天也很圆。', 'marimo_cup'], ['做饭失败了。明天再试。', 'cooking'], ['下雪了。', 'snow_window'], ['想看海。', 'sea']],
-    reply: ['谢谢。', '嗯。', '会继续画的。', '不要凶。'],
+    dm: [['刚开完会，手机才拿起来。', '你说的我都看到了，晚点认真回你。'], ['想你了。今天有没有好好吃饭？'], ['宝宝……', '我这边信号不好，先抱一下。'], ['灯开着呢，不怕。', '你早点睡，别熬。']],
+    tweet: [['今天画了一张。画得不好，但想发。', 'cat_sleep'], ['加班到很晚。灯开着。', 'lamp'], ['海藻球今天也很圆。', 'marimo_cup'], ['下雪了。', 'snow_window']],
+    reply: ['被你说中了，我再练练。', '抽象也是一种风格吧……不许笑。', '谢谢你还愿意看。'],
 };
 const FANS = [
     ['喵喵今天也很乖', 'miaomiao_guai', '#f4a6c0', 'fan'], ['桃子汽水', 'taozi_soda', '#ff9e7a', 'fan'], ['小羊不吃草', 'xiaoyang_buchi', '#86c59a', 'fan'],
     ['月亮邮差', 'moon_postman', '#8fa8ff', 'fan'], ['白桃乌龙', 'baitao_oolong', '#f2a28d', 'fan'], ['雪中送炭', 'xzst_2019', '#6fb8c9', 'fan'],
     ['专业劝退', 'quantui_pro', '#6b7280', 'hater'], ['美术生路过', 'meishusheng_lg', '#4b5563', 'hater'], ['阴阳师傅', 'yinyang_shifu', '#5b6b8c', 'hater'], ['路人甲乙丙', 'lurenjia_yb', '#9ca3af', 'neutral'],
 ];
-const FAN_FB = { fan: ['好可爱！！', '今天也来打卡', '老师我爱你', '哭了，好温柔', '收藏了'], hater: ['这也能发？', '劝退，真的', '笑死，认真的吗', '又来了'], neutral: ['路过', '？', '围观'] };
+const FAN_FB = { fan: ['好可爱！！', '哭了，好温柔', '收藏了', '这个配色我好喜欢'], hater: ['这也能发？', '劝退，真的', '笑死，认真的吗'], neutral: ['路过', '围观一下'] };
 const COLORS = ['#8fa8ff', '#f4a6c0', '#86c59a', '#ffb347', '#c58cf0', '#6fb8c9', '#9ca3af', '#f2a28d'];
 
 /* ---------------- 设置与存储 ---------------- */
-const DEF = { api: { mode: 'tavern', url: '', key: '', model: '', temp: 0.9, maxTokens: 700 }, auto: true, prob: 60, cooldown: 2, artist: false, meAvatar: '', meHandle: '', fab: null, chars: {} };
+const DEF = {
+    api: { mode: 'tavern', url: '', key: '', model: '', temp: 0.9, maxTokens: 900 },
+    auto: true, prob: 25, cooldownMin: 10, minInterval: 8, backoff: 5000, offline: false, replyLen: 'mid', extra: '',
+    usePresets: false, presets: [], artist: false, meAvatar: '', meHandle: '', fab: null, win: null, full: false, chars: {},
+};
 function S() {
     const all = ctx().extensionSettings;
     if (!all[MOD] || typeof all[MOD] !== 'object') all[MOD] = {};
     const s = all[MOD];
+    if (s.ver !== VER) { // 1.0 → 1.1：调低自动发推频率
+        if (s.prob === undefined || s.prob > 25) s.prob = 25;
+        s.cooldownMin = 10; delete s.cooldown; s.ver = VER;
+    }
     for (const k in DEF) if (s[k] === undefined) s[k] = JSON.parse(JSON.stringify(DEF[k]));
     for (const k in DEF.api) if (s.api[k] === undefined) s.api[k] = DEF.api[k];
     return s;
@@ -98,9 +130,10 @@ function charKey() { const ch = curChar(); return ch ? (ch.avatar || ch.name) : 
 function D() {
     const k = charKey(); if (!k) return null;
     const s = S();
-    if (!s.chars[k]) s.chars[k] = { name: '', handle: '', bio: '', banner: '', avatar: '', tweets: [], dm: [], notifs: [], counter: 0, unread: 0, followers: rnd(800, 9000) };
+    if (!s.chars[k]) s.chars[k] = { name: '', handle: '', bio: '', banner: '', avatar: '', tweets: [], dm: [], notifs: [], unread: 0, followers: rnd(800, 9000) };
     const d = s.chars[k];
     ['tweets', 'dm', 'notifs'].forEach(x => { if (!Array.isArray(d[x])) d[x] = []; });
+    if (!d.wi || typeof d.wi !== 'object') d.wi = { books: {} };
     return d;
 }
 function thumb(av) {
@@ -123,27 +156,149 @@ const charDisp = () => { const d = D(); return (d && d.name) || charName(); };
 function charHandle() { const d = D(); if (d && d.handle) return d.handle; return isCX() ? 'chixiao' : 'u' + (hash(charName()) % 100000); }
 const meHandle = () => S().meHandle || 'me_' + (hash(userName()) % 10000);
 
+/* ---------------- 酒馆接口（预设 / 世界书） ---------------- */
+function reqHeaders() { try { const c = ctx(); if (typeof c.getRequestHeaders === 'function') return c.getRequestHeaders(); } catch (e) { /* */ } return { 'Content-Type': 'application/json' }; }
+let ST_SETTINGS = null;
+async function stSettings() {
+    if (ST_SETTINGS) return ST_SETTINGS;
+    const r = await fetch('/api/settings/get', { method: 'POST', headers: reqHeaders(), body: '{}' });
+    if (!r.ok) throw new Error('settings ' + r.status);
+    ST_SETTINGS = await r.json(); setTimeout(() => { ST_SETTINGS = null; }, 60000); return ST_SETTINGS;
+}
+let PRESETS = null;
+async function listPresets(force = false) {
+    if (PRESETS && !force) return PRESETS;
+    const out = {};
+    try {
+        const c = ctx(); const pm = typeof c.getPresetManager === 'function' ? c.getPresetManager('openai') : null;
+        if (pm) {
+            const names = (typeof pm.getAllPresets === 'function' ? pm.getAllPresets() : []) || [];
+            for (const n of names) { let p = null; try { p = pm.getCompletionPresetByName ? pm.getCompletionPresetByName(n) : null; } catch (e) { /* */ } out[n] = p; }
+        }
+    } catch (e) { /* */ }
+    if (!Object.keys(out).length || Object.values(out).every(v => !v)) {
+        try {
+            const j = await stSettings();
+            (j.openai_setting_names || []).forEach((n, i) => { let p = (j.openai_settings || [])[i]; try { p = typeof p === 'string' ? JSON.parse(p) : p; } catch (e) { p = null; } if (!out[n]) out[n] = p; });
+        } catch (e) { /* */ }
+    }
+    PRESETS = out; return out;
+}
+function presetParts(p) {
+    if (!p) return { sys: '', prefill: '' };
+    const prompts = Array.isArray(p.prompts) ? p.prompts : [];
+    let order = null;
+    if (Array.isArray(p.prompt_order)) { const o = p.prompt_order.find(x => String(x.character_id) === '100001') || p.prompt_order[0]; if (o && Array.isArray(o.order)) order = o.order; }
+    const en = order ? new Map(order.map(x => [x.identifier, x.enabled !== false])) : null;
+    const list = order ? order.map(o => prompts.find(x => x.identifier === o.identifier)).filter(Boolean) : prompts;
+    const txt = list.filter(pr => !pr.marker && pr.content && String(pr.content).trim() && (!en || en.get(pr.identifier) !== false) && pr.enabled !== false)
+        .map(pr => macro(pr.content)).join('\n');
+    return { sys: txt, prefill: p.assistant_prefill ? macro(p.assistant_prefill) : '' };
+}
+async function presetBlock() {
+    const s = S(); if (!s.usePresets || !s.presets.length) return { sys: '', prefill: '' };
+    const all = await listPresets(); const parts = s.presets.map(n => presetParts(all[n]));
+    return { sys: parts.map(x => x.sys).filter(Boolean).join('\n\n').slice(0, 12000), prefill: parts.map(x => x.prefill).filter(Boolean).pop() || '' };
+}
+const WIC = {};
+async function wiNames() {
+    try { const c = ctx(); if (Array.isArray(c.world_names) && c.world_names.length) return c.world_names; } catch (e) { /* */ }
+    try { if (Array.isArray(window.world_names) && window.world_names.length) return window.world_names; } catch (e) { /* */ }
+    try { const j = await stSettings(); return j.world_names || []; } catch (e) { return []; }
+}
+async function wiLoad(name) {
+    if (WIC[name]) return WIC[name];
+    let data = null;
+    try { const c = ctx(); if (typeof c.loadWorldInfo === 'function') data = await c.loadWorldInfo(name); } catch (e) { /* */ }
+    if (!data) { try { const r = await fetch('/api/worldinfo/get', { method: 'POST', headers: reqHeaders(), body: JSON.stringify({ name }) }); if (r.ok) data = await r.json(); } catch (e) { /* */ } }
+    WIC[name] = data || { entries: {} }; return WIC[name];
+}
+const wiEntries = data => Object.values((data && data.entries) || {}).filter(e => e && e.content);
+const entryLabel = e => (e.comment || (Array.isArray(e.key) ? e.key.join('、') : '') || ('条目 ' + e.uid));
+function keyHit(keys, text) {
+    for (const k of keys || []) {
+        const key = String(k || '').trim(); if (!key) continue;
+        const m = key.match(/^\/(.+)\/([a-z]*)$/);
+        if (m) { try { if (new RegExp(m[1], m[2]).test(text)) return true; } catch (e) { /* */ } continue; }
+        if (text.toLowerCase().includes(key.toLowerCase())) return true;
+    }
+    return false;
+}
+async function wiBlock(scanText) {
+    const d = D(); const books = d && d.wi && d.wi.books ? d.wi.books : {};
+    const names = Object.keys(books);
+    if (names.length) {
+        const out = [];
+        for (const n of names) {
+            const set = new Set((books[n] || []).map(String)); if (!set.size) continue;
+            const data = await wiLoad(n);
+            for (const e of wiEntries(data)) {
+                if (!set.has(String(e.uid)) || e.disable) continue;
+                if (e.constant || keyHit(e.key, scanText) || keyHit(e.keysecondary, scanText)) out.push(macro(e.content));
+            }
+        }
+        return out.join('\n').slice(0, 8000);
+    }
+    // 未手动选择时：尽力读取酒馆当前激活的世界书
+    try {
+        const c = ctx(); if (typeof c.getWorldInfoPrompt !== 'function') return '';
+        const chat = (c.chat || []).filter(m => m && m.mes).slice(-15).map(m => (m.name || '') + ': ' + stripTags(m.mes)).reverse();
+        const r = await Promise.race([c.getWorldInfoPrompt(chat, 8192, true), sleep(3000).then(() => null)]);
+        if (!r) return '';
+        return String(r.worldInfoString || [r.worldInfoBefore, r.worldInfoAfter].filter(Boolean).join('\n') || '').slice(0, 8000);
+    } catch (e) { return ''; }
+}
+
 /* ---------------- 上下文 & 提示词 ---------------- */
 function sub(t) { return String(t || '').replace(/\{\{char\}\}/gi, charName()).replace(/\{\{user\}\}/gi, userName()); }
+function macro(t) { try { const c = ctx(); if (typeof c.substituteParams === 'function') return String(c.substituteParams(String(t || ''))); } catch (e) { /* */ } return sub(t); }
 function stripTags(t) { return String(t || '').replace(/<[^>]+>/g, '').replace(/\n{3,}/g, '\n\n').trim(); }
 function cardText() {
     const ch = curChar(); if (!ch) return '';
     const dd = ch.data || {};
-    let t = [ch.description || dd.description, ch.personality || dd.personality, ch.scenario || dd.scenario].filter(Boolean).map(sub).join('\n');
-    t = t.slice(0, 2500);
+    const parts = [['描述', ch.description || dd.description], ['性格', ch.personality || dd.personality], ['场景', ch.scenario || dd.scenario],
+        ['开场白', ch.first_mes || dd.first_mes], ['对话示例', ch.mes_example || dd.mes_example], ['作者备注', dd.creator_notes || ch.creatorcomment],
+        ['角色指令', dd.system_prompt], ['补充指令', dd.post_history_instructions]];
+    let t = parts.filter(p => p[1] && String(p[1]).trim()).map(p => `〔${p[0]}〕\n${macro(p[1]).slice(0, 3500)}`).join('\n').slice(0, 12000);
     if (isCX() && t.length < 300) t += '\n' + CX_PERSONA;
     return t || '（无角色卡描述）';
 }
-function recentChat(n = 12) {
+function personaText() {
+    try {
+        const c = ctx(); const pu = c.powerUserSettings || window.power_user || {};
+        let t = pu.persona_description || '';
+        const ua = c.user_avatar || window.user_avatar;
+        if (!t && ua && pu.persona_descriptions && pu.persona_descriptions[ua]) t = pu.persona_descriptions[ua].description || '';
+        return macro(t).slice(0, 3000);
+    } catch (e) { return ''; }
+}
+function recentChat(n = 15) {
     const chat = ctx().chat || [];
-    return chat.filter(m => m && !m.is_system && m.mes).slice(-n).map(m => (m.is_user ? userName() : (m.name || charName())) + '：' + stripTags(m.mes).slice(0, 350)).join('\n') || '（暂无剧情）';
+    return chat.filter(m => m && !m.is_system && m.mes).slice(-n).map(m => (m.is_user ? userName() : (m.name || charName())) + '：' + stripTags(m.mes).slice(0, 500)).join('\n') || '（暂无剧情）';
 }
-function dmHistory(n = 20) {
-    const d = D(); return (d ? d.dm : []).slice(-n).map(m => (m.from === 'me' ? userName() : charName()) + '：' + (m.img ? '[图片]' : '') + (m.text || '')).join('\n') || '（还没有私信）';
+function dmLine(m, d) {
+    if (m.recalled) return null;
+    const who = m.from === 'me' ? userName() : charName();
+    let q = '';
+    if (m.q) q = `（引用了${m.q.from === 'me' ? userName() : charName()}的「${String(m.q.text).slice(0, 40)}」）`;
+    return who + '：' + q + (m.img ? '[图片]' : '') + (m.text || '') + (m.react ? `（被回应了 ${m.react}）` : '');
 }
+function dmHistory(list, n = 24) { return list.slice(-n).map(m => dmLine(m)).filter(Boolean).join('\n') || '（还没有私信）'; }
+const LEN = { short: '1~2 句，简短但有内容', mid: '1~4 句自然的话', long: '3~6 句，可以展开说' };
 const artHint = () => ART_LIST.map(n => n + '=' + ART_TAGS[n]).join('；');
-function baseSys(scene) {
-    return `你在扮演「${charName()}」。${scene}\n【角色设定】\n${cardText()}\n【${userName()}】是和你在故事中相处的人（用户）。\n【最近剧情（酒馆聊天）】\n${recentChat()}\n`;
+async function baseSys(scene, task, scan = '') {
+    const s = S(); const persona = personaText();
+    const wi = await wiBlock(recentChat() + '\n' + scan);
+    const pre = await presetBlock();
+    const sys = (pre.sys ? pre.sys + '\n\n' : '') +
+        `【任务】${task}\n你在扮演「${charName()}」。${scene}\n` +
+        `【角色卡】\n${cardText()}\n` +
+        `【用户】${userName()}${persona ? '\n' + persona : '（和你在故事里相处的人）'}\n` +
+        (wi ? `【世界书】\n${wi}\n` : '') +
+        `【最近剧情（酒馆聊天）】\n${recentChat()}\n` +
+        `【要求】始终完全保持${charName()}的人设、口吻、关系和记忆，像真人在手机上打字；具体回应对方刚说的内容（抓住其中的细节、情绪或调侃来接话），不要敷衍、不要只回一两个字、不要套话；不要旁白和动作描写；回复长度：${LEN[s.replyLen] || LEN.mid}。` +
+        (s.extra ? `\n【额外提示】${macro(s.extra)}` : '');
+    return { sys, prefill: pre.prefill };
 }
 
 /* ---------------- API 调用 ---------------- */
@@ -157,6 +312,19 @@ function apiBase(u) {
 function errMsg(status, body) {
     const m = { 400: '请求格式错误或模型不支持(400)', 401: 'API Key 无效或未填写(401)', 403: '没有权限访问该模型(403)', 404: '地址或模型不存在(404)，检查 Base URL 是否带 /v1', 429: '请求太频繁或额度不足(429)', 500: 'API 服务器出错(500)', 502: 'API 网关错误(502)', 503: 'API 服务暂不可用(503)' };
     return (m[status] || ('API 请求失败(' + status + ')')) + (body ? '：' + String(body).slice(0, 120) : '');
+}
+const is429 = e => /429|too many|resource.?exhausted|rate.?limit|quota|频繁/i.test(String(e && e.message || e));
+function shortErr(e) {
+    const m = String(e && e.message || e || '');
+    if (is429(e)) return 'API 太忙了，稍后再试';
+    if (/401|invalid.*key|key 无效/i.test(m)) return 'API Key 无效';
+    if (/403/.test(m)) return '没有权限使用该模型';
+    if (/404/.test(m)) return '地址或模型不存在';
+    if (/5\d\d|overload/i.test(m)) return 'API 服务器出错了';
+    if (/网络|network|fetch|cors/i.test(m)) return '网络连接失败';
+    if (/没有返回|empty/i.test(m)) return 'API 没有返回内容';
+    if (/Base URL|模型名/.test(m)) return m.slice(0, 24);
+    return '生成失败';
 }
 async function customFetch(path, opt) {
     const a = S().api; const base = apiBase(a.url);
@@ -174,29 +342,59 @@ async function fetchModels() {
     return list;
 }
 function clean(t) { return String(t || '').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/^[\s\S]*?<\/think>/i, '').trim(); }
-async function llm(system, user) {
+/* 我们后台生成时，酒馆自己会弹 toastr 错误；调用期间临时吞掉 error/warning，避免叠两个大弹窗 */
+async function quietly(fn) {
+    const t = window.toastr; let saved = null;
+    if (t) { saved = { error: t.error, warning: t.warning }; t.error = function () { return null; }; t.warning = function () { return null; }; }
+    try { return await fn(); } finally { if (t && saved) { t.error = saved.error; t.warning = saved.warning; } }
+}
+async function llmRaw(system, user, prefill = '') {
     const a = S().api; let out = '';
     if (a.mode === 'custom') {
         if (!a.model) throw new Error('请先选择或填写模型名');
-        const j = await customFetch('/chat/completions', { method: 'POST', body: JSON.stringify({ model: a.model, temperature: Number(a.temp) || 0.9, max_tokens: Number(a.maxTokens) || 700, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }) });
+        const messages = [{ role: 'system', content: system }, { role: 'user', content: user }];
+        if (prefill) messages.push({ role: 'assistant', content: prefill });
+        const j = await customFetch('/chat/completions', { method: 'POST', body: JSON.stringify({ model: a.model, temperature: Number(a.temp) || 0.9, max_tokens: Number(a.maxTokens) || 900, messages }) });
+        if (j?.error) throw new Error('API 错误：' + (j.error.message || JSON.stringify(j.error)).slice(0, 160));
         out = j?.choices?.[0]?.message?.content ?? j?.choices?.[0]?.text ?? '';
-        if (j?.error) throw new Error('API 错误：' + (j.error.message || JSON.stringify(j.error)).slice(0, 120));
     } else {
         const c = ctx();
-        try {
+        out = await quietly(async () => {
             if (typeof c.generateRaw === 'function') {
-                out = c.generateRaw.length <= 1
-                    ? await c.generateRaw({ prompt: user, systemPrompt: system })
-                    : await c.generateRaw(user, null, false, false, system);
-            } else if (typeof c.generateQuietPrompt === 'function') {
+                return c.generateRaw.length <= 1
+                    ? await c.generateRaw({ prompt: user, systemPrompt: system, prefill })
+                    : await c.generateRaw(user, null, false, false, system, prefill);
+            }
+            if (typeof c.generateQuietPrompt === 'function') {
                 const q = system + '\n\n' + user;
-                out = c.generateQuietPrompt.length <= 1 ? await c.generateQuietPrompt({ quietPrompt: q }) : await c.generateQuietPrompt(q, false, true);
-            } else throw new Error('当前酒馆版本不支持后台生成，请改用自定义 API');
-        } catch (e) { throw new Error('酒馆 API 生成失败：' + (e && e.message ? e.message : e)); }
+                return c.generateQuietPrompt.length <= 1 ? await c.generateQuietPrompt({ quietPrompt: q }) : await c.generateQuietPrompt(q, false, true);
+            }
+            throw new Error('当前酒馆版本不支持后台生成，请改用自定义 API');
+        });
     }
     out = clean(out);
     if (!out) throw new Error('API 没有返回内容（请确认已连接 API）');
     return out;
+}
+/* 请求队列：一次只跑一个；最小间隔；429 指数退避重试 2 次；之后冷却 2 分钟（自动发推暂停） */
+const Q = { running: false, list: [], last: 0, cool: 0 };
+const qBusy = () => Q.running || Q.list.length > 0;
+function llm(system, user, prefill = '') { return new Promise((res, rej) => { Q.list.push({ fn: () => llmRaw(system, user, prefill), res, rej }); pump(); }); }
+async function pump() {
+    if (Q.running) return; const it = Q.list.shift(); if (!it) return;
+    Q.running = true;
+    try {
+        const gap = (Number(S().minInterval) || 0) * 1000 - (Date.now() - Q.last); if (gap > 0) await sleep(gap);
+        for (let n = 0; ; n++) {
+            try { const r = await it.fn(); Q.last = Date.now(); it.res(r); break; }
+            catch (e) {
+                Q.last = Date.now();
+                if (is429(e) && n < 2) { await sleep((Number(S().backoff) || 5000) * Math.pow(2, n)); continue; }
+                if (is429(e)) Q.cool = Date.now() + 120000;
+                it.rej(e); break;
+            }
+        }
+    } finally { Q.running = false; pump(); }
 }
 function parseJSON(t) {
     t = String(t).replace(/```(?:json)?/gi, '');
@@ -211,83 +409,145 @@ function fanFrom(c) {
     const handle = String(c.handle || '').replace(/[^\w]/g, '').slice(0, 15) || 'user' + rnd(1000, 99999);
     return { n: name, h: handle, c: COLORS[hash(handle) % COLORS.length], t: type };
 }
-function fbComments(k = 3) { const out = []; const pool = FANS.slice().sort(() => Math.random() - 0.5); for (let i = 0; i < k; i++) { const f = pool[i]; out.push({ id: uid(), who: { n: f[0], h: f[1], c: f[2], t: f[3] }, text: pick(FAN_FB[f[3]]), ts: Date.now(), likes: rnd(0, 40) }); } return out; }
+/* 评论去重：同文、同人重复都丢掉 */
+function dedupeComments(list, existing = []) {
+    const seenT = new Set(existing.map(c => normT(c.text))); const seenH = new Set();
+    return list.filter(c => { const k = normT(c.text); if (!k || seenT.has(k) || seenH.has(c.who.h)) return false; seenT.add(k); seenH.add(c.who.h); return true; });
+}
+function fbComments(k, existing = []) {
+    const pool = FANS.slice().sort(() => Math.random() - 0.5); const out = [];
+    for (const f of pool) { const opts = FAN_FB[f[3]].filter(x => !out.concat(existing).some(c => c.text === x)); if (!opts.length) continue; out.push({ id: uid(), who: { n: f[0], h: f[1], c: f[2], t: f[3] }, text: pick(opts), ts: Date.now(), likes: rnd(0, 40) }); if (out.length >= k) break; }
+    return out;
+}
+const typingDelay = text => clamp(1200 + String(text || '').length * 110, 1500, 6000);
 
 /* ---------------- 生成：私信 / 推文 / 评论 ---------------- */
 const busy = { dm: false, tweet: false };
-async function genDM() {
-    const d = D(); if (!d || busy.dm) return; busy.dm = true; render();
+const chatOpen = () => UI.open && UI.tab === 'dm' && UI.sub === 'chat';
+async function genDM(at) {
+    const d = D(); if (!d || busy.dm) return;
+    if (at === undefined || at > d.dm.length) at = d.dm.length;
+    const anchor = d.dm[at - 1]; if (anchor) delete anchor.err;
+    busy.dm = true; render();
+    const t0 = Date.now();
+    let lines = null, off = false;
     try {
-        let lines;
-        try {
-            const sys = baseSys(`现在你们在 X（推特）上私信聊天，你用手机在回复${userName()}。`) +
-                `【规则】像真人发私信：口语、短句、符合人设的语气；不要动作描写、旁白、括号心理活动；不要加名字前缀和引号；可以发1~4条，每条单独一行。` +
-                (artistOn() ? `如果想给对方发一张自己的画，单独一行写 [画:id]，id 只能从这里选：${artHint()}。` : '');
-            const raw = await llm(sys, `【私信记录】\n${dmHistory()}\n\n请以${charName()}的身份回复最新的私信，只输出消息内容：`);
-            lines = raw.split(/\n+/).map(x => x.replace(new RegExp('^\\s*(' + charName() + ')\\s*[:：]\\s*'), '').replace(/^["“「]|["”」]$/g, '').trim()).filter(Boolean).slice(0, 5);
-        } catch (e) {
-            toast(e.message, 'error');
-            if (!isCX()) { busy.dm = false; render(); return; }
-            lines = pick(CX_FB.dm).slice();
-        }
-        for (const l of lines) {
-            await new Promise(r => setTimeout(r, 450 + Math.min(1600, l.length * 60)));
+        const hist = d.dm.slice(0, at);
+        const lastMe = hist.filter(m => m.from === 'me' && !m.recalled).slice(-3).map(m => m.text || '').join(' ');
+        const { sys, prefill } = await baseSys(`现在你们在 X（推特）上私信聊天，你拿着手机回复${userName()}。`, '私信回复',
+            lastMe + '\n' + (artistOn() ? '' : ''));
+        const rule = `\n【私信格式】口语短句，一条消息一行，可以发 1~4 条；不要加名字前缀和引号；不要写动作、旁白、括号心理活动。` +
+            (artistOn() ? `想给对方发一张自己的画时，单独一行写 [画:id]，id 只能从这里选：${artHint()}。` : '');
+        const raw = await llm(sys + rule, `【私信记录】\n${dmHistory(hist)}\n\n请以${charName()}的身份，针对${userName()}最新的私信认真回复（只输出消息内容）：`, prefill);
+        lines = raw.split(/\n+/).map(x => x.replace(new RegExp('^\\s*(' + charName().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')\\s*[:：]\\s*'), '').replace(/^["“「]|["”」]$/g, '').trim()).filter(Boolean).slice(0, 5);
+        if (!lines.length) throw new Error('API 没有返回内容');
+    } catch (e) {
+        if (S().offline && isCX()) { lines = pick(CX_FB.dm).slice(); off = true; }
+        else { if (anchor) anchor.err = shortErr(e); busy.dm = false; save(); render(); return; }
+    }
+    try {
+        let p = at;
+        for (let i = 0; i < lines.length; i++) {
+            const l = lines[i];
+            const want = typingDelay(l); const waited = i === 0 ? Date.now() - t0 : 0;
+            await sleep(i === 0 ? Math.max(want - waited, 600) : Math.max(900, want * 0.7));
             const m = l.match(/^\[画[:：]\s*([\w]+)\s*\]$/);
-            if (m) { const n = fixArt(m[1]); if (n) d.dm.push({ id: uid(), from: 'c', img: 'art:' + n, ts: Date.now() }); continue; }
-            d.dm.push({ id: uid(), from: 'c', text: l.replace(/\[画[:：][^\]]*\]/g, '').trim(), ts: Date.now() });
-            if (!(UI.open && UI.tab === 'dm' && UI.sub === 'chat')) { d.unread++; }
+            let msg;
+            if (m) { const n = fixArt(m[1]); if (!n) continue; msg = { id: uid(), from: 'c', img: 'art:' + n, ts: Date.now() }; }
+            else { const tx = l.replace(/\[画[:：][^\]]*\]/g, '').trim(); if (!tx) continue; msg = { id: uid(), from: 'c', text: tx, ts: Date.now() }; }
+            if (off) msg.off = true;
+            d.dm.splice(p++, 0, msg);
+            if (!chatOpen()) d.unread++;
             save(); render();
         }
-        if (!(UI.open && UI.tab === 'dm' && UI.sub === 'chat')) notify('dm', charDisp() + ' 给你发来私信');
+        if (!chatOpen()) notify('dm', charDisp() + ' 给你发来私信');
     } finally { busy.dm = false; save(); render(); }
 }
-async function genTweet(trigger = '手动') {
-    const d = D(); if (!d || busy.tweet) return; busy.tweet = true; render();
+async function genTweet(trigger = '手动', manual = true) {
+    const d = D(); if (!d || busy.tweet) return; busy.tweet = true; UI.tweetErr = ''; render();
     try {
-        let j = null;
+        let j = null, off = false;
         try {
-            const sys = baseSys(`你在用自己的 X（推特）账号 @${charHandle()} 发推。`) +
-                `【规则】写一条符合人设口吻的推文，自然地反映最近剧情里的心情或小事（像真人随手发，不要复述剧情，不暴露隐私细节），不超过100字，不要话题标签堆砌。同时写3~5条路人评论（粉丝和黑粉都有，说话像真实网友）。` +
+            const recent = d.tweets.filter(t => t.by === 'c').slice(-4).map(t => t.text);
+            const { sys, prefill } = await baseSys(`你在用自己的 X（推特）账号 @${charHandle()} 发推。`, '发推');
+            const rule = `\n【发推】写一条符合人设口吻的推文，自然地反映最近剧情里的心情或小事（像真人随手发，不复述剧情，不暴露隐私细节），不超过100字。` +
+                `同时写 4~5 条网友评论：粉丝、黑粉、路人都有；每条都要紧扣这条推文和配图的具体内容，各不相同、口吻各异、像真实网友，禁止「今天也来打卡」「好可爱」这类空泛套话，也不要重复${recent.length ? '之前推文里' : ''}出现过的评论；每个网友名字和 handle 都不同。` +
                 (artistOn() ? `你是会在 X 上发自己画的小画师，可以给推文配一张画，art 从以下 id 选择最贴合的一个（不配图就留空）：${artHint()}。` : 'art 字段留空。') +
-                `\n只输出 JSON：{"text":"推文","art":"id或空","comments":[{"name":"网名","handle":"英文id","type":"fan或hater","text":"评论"}]}`;
-            const raw = await llm(sys, `触发：${trigger}。最近的推文：${d.tweets.filter(t => t.by === 'c').slice(-3).map(t => t.text).join(' / ') || '无'}\n请输出 JSON：`);
+                `\n只输出 JSON：{"text":"推文","art":"id或空","comments":[{"name":"网名","handle":"英文id","type":"fan/hater/neutral","text":"评论"}]}`;
+            const raw = await llm(sys + rule, `触发：${trigger}。你最近发过：${recent.join(' / ') || '无'}（不要重复）\n请输出 JSON：`, prefill);
             j = parseJSON(raw);
             if (!j || !j.text) j = { text: raw.replace(/[{}"]/g, '').slice(0, 140), art: '', comments: [] };
         } catch (e) {
-            toast(e.message, 'error');
-            if (!isCX()) { busy.tweet = false; render(); return; }
-            const f = pick(CX_FB.tweet); j = { text: f[0], art: f[1], comments: [] };
+            if (S().offline && isCX()) { const f = pick(CX_FB.tweet); j = { text: f[0], art: f[1], comments: [] }; off = true; }
+            else { if (manual) UI.tweetErr = shortErr(e); return; }
         }
         let art = artistOn() ? fixArt(j.art) : '';
-        if (artistOn() && !art && S().artist !== false && Math.random() < 0.35 && isCX()) art = pick(ART_LIST.filter(n => !n.startsWith('p_')));
-        const comments = (Array.isArray(j.comments) && j.comments.length ? j.comments.slice(0, 6).map(c => ({ id: uid(), who: fanFrom(c), text: String(c.text || '').slice(0, 140), ts: Date.now(), likes: rnd(0, 60) })) : fbComments(rnd(2, 4))).filter(c => c.text);
-        const t = { id: uid(), by: 'c', text: String(j.text).trim().slice(0, 280), img: art ? 'art:' + art : '', ts: Date.now(), likes: rnd(20, 800), rts: rnd(0, 60), views: rnd(800, 20000), liked: false, comments };
+        const raw = Array.isArray(j.comments) ? j.comments.slice(0, 7).map(c => ({ id: uid(), who: fanFrom(c), text: String(c.text || '').trim().slice(0, 140), ts: Date.now(), likes: rnd(0, 60) })) : [];
+        let comments = dedupeComments(raw);
+        if (off && !comments.length) comments = fbComments(3);
+        const t = { id: uid(), by: 'c', text: String(j.text).trim().slice(0, 280), img: art ? 'art:' + art : '', ts: Date.now(), likes: rnd(20, 800), rts: rnd(0, 60), views: rnd(800, 20000), liked: false, comments, off };
         d.tweets.push(t); if (d.tweets.length > 200) d.tweets.splice(0, d.tweets.length - 200);
+        d.lastTweet = Date.now();
         notify('tweet', charDisp() + ' 发了新推文', t.id);
         save();
     } finally { busy.tweet = false; render(); }
 }
-async function genCharReply(tw, cm) {
-    const d = D(); if (!d) return;
-    let text;
+/* 角色回复评论：1.2 秒内的多条评论合并成一次请求 */
+const RB = { list: [], timer: 0, running: false };
+function queueCharReply(tw, cm) { cm.pending = true; delete cm.err; RB.list.push({ tw: tw.id, cm: cm.id }); clearTimeout(RB.timer); RB.timer = setTimeout(flushReplies, 1200); render(); }
+async function flushReplies() {
+    if (RB.running) { RB.timer = setTimeout(flushReplies, 1500); return; }
+    const d = D(); const items = RB.list.splice(0); if (!d || !items.length) return;
+    RB.running = true;
+    const jobs = items.map(x => { const tw = d.tweets.find(t => t.id === x.tw); const cm = tw && tw.comments.find(c => c.id === x.cm); return tw && cm ? { tw, cm } : null; }).filter(Boolean);
+    const t0 = Date.now();
     try {
-        const sys = baseSys(`你在 X（推特）上回复${userName()}的评论。`) + `【规则】只输出一句简短的回复（不超过40字），口语，符合人设，不加名字前缀。`;
-        text = await llm(sys, `推文（${tw.by === 'c' ? '你发的' : userName() + '发的'}）：${tw.text}\n${userName()}的评论：${cm.text}\n你的回复：`);
-        text = text.split('\n')[0].replace(/^["“「]|["”」]$/g, '').slice(0, 140);
-    } catch (e) { toast(e.message, 'error'); if (!isCX()) return; text = pick(CX_FB.reply); }
-    tw.comments.push({ id: uid(), who: { n: charDisp(), h: charHandle(), me: 'c' }, text, ts: Date.now(), likes: rnd(1, 30), re: meHandle() });
-    notify('reply', charDisp() + ' 回复了你：' + text, tw.id);
-    save(); render();
+        let replies = null, off = false;
+        try {
+            const blocks = jobs.map((j, i) => {
+                const th = j.tw.comments.filter(c => c.ts <= j.cm.ts).slice(-10).map(c => `${c.who.me === 'u' ? userName() : c.who.me === 'c' ? charName() + '(你)' : c.who.n}：${c.text}`).join('\n');
+                return `#${i + 1} 推文（${j.tw.by === 'c' ? '你发的' : userName() + '发的'}${j.tw.img ? '，附图：' + (ART_TAGS[j.tw.img.replace('art:', '')] || '图片') : ''}）：${j.tw.text}\n评论区：\n${th}\n→ 需要你回复 ${userName()} 的这条评论：「${j.cm.text}」`;
+            }).join('\n\n');
+            const { sys, prefill } = await baseSys(`你在 X（推特）评论区回复${userName()}。`, '评论回复', jobs.map(j => j.cm.text).join(' '));
+            const raw = await llm(sys + `\n【评论回复】针对每条评论的具体内容认真接话（可以害羞、反驳、撒娇、自嘲，按人设来），1~3 句，不加名字前缀。只输出 JSON：{"replies":[{"n":1,"text":"回复"}]}`, blocks + '\n\n请输出 JSON：', prefill);
+            const j = parseJSON(raw);
+            replies = j && Array.isArray(j.replies) ? j.replies : (jobs.length === 1 ? [{ n: 1, text: raw.split('\n').filter(Boolean)[0] }] : null);
+            if (!replies || !replies.length) throw new Error('API 没有返回内容');
+        } catch (e) {
+            if (S().offline && isCX()) { replies = jobs.map((_, i) => ({ n: i + 1, text: pick(CX_FB.reply) })); off = true; }
+            else { jobs.forEach(j => { j.cm.pending = false; j.cm.err = shortErr(e); }); save(); render(); return; }
+        }
+        for (let i = 0; i < jobs.length; i++) {
+            const { tw, cm } = jobs[i]; const r = replies.find(x => Number(x.n) === i + 1) || replies[i];
+            const text = String(r && r.text || '').replace(/^["“「]|["”」]$/g, '').trim().slice(0, 200);
+            if (!text) { cm.pending = false; cm.err = '生成失败'; continue; }
+            await sleep(Math.max(600, typingDelay(text) - (i === 0 ? Date.now() - t0 : 0)));
+            cm.pending = false;
+            const idx = tw.comments.indexOf(cm);
+            const rep = { id: uid(), who: { n: charDisp(), h: charHandle(), me: 'c' }, text, ts: Date.now(), likes: rnd(1, 30), re: meHandle(), off };
+            tw.comments.splice(idx + 1, 0, rep);
+            notify('reply', charDisp() + ' 回复了你：' + text, tw.id);
+            save(); render();
+        }
+    } finally { RB.running = false; jobs.forEach(j => { j.cm.pending = false; }); save(); render(); }
 }
 async function genOnUserTweet(tw) {
+    tw.pending = true; delete tw.err; render();
     let j = null;
     try {
-        const sys = baseSys(`${userName()}在 X（推特）发了一条推文，你和路人网友在下面评论。`) + `【规则】输出 JSON：{"char":"${charName()}的评论(符合人设，简短，可留空)","comments":[{"name":"网名","handle":"英文id","type":"fan或hater","text":"评论"}]}，路人评论2~4条。只输出 JSON。`;
-        j = parseJSON(await llm(sys, `推文：${tw.text || ''}${tw.img ? '（附图）' : ''}`));
-    } catch (e) { toast(e.message, 'error'); }
-    const cs = j && Array.isArray(j.comments) ? j.comments.slice(0, 5).map(c => ({ id: uid(), who: fanFrom(c), text: String(c.text || ''), ts: Date.now(), likes: rnd(0, 20) })).filter(c => c.text) : fbComments(2);
-    if (j && j.char) { cs.unshift({ id: uid(), who: { n: charDisp(), h: charHandle(), me: 'c' }, text: String(j.char).slice(0, 140), ts: Date.now(), likes: rnd(1, 30) }); notify('reply', charDisp() + ' 评论了你的推文', tw.id); }
-    tw.comments.push(...cs); tw.likes += rnd(3, 60); tw.views += rnd(50, 900);
+        const { sys, prefill } = await baseSys(`${userName()}在 X（推特）发了一条推文，你和网友在下面评论。`, '评论用户推文', tw.text || '');
+        j = parseJSON(await llm(sys + `\n【输出】只输出 JSON：{"char":"${charName()}的评论（紧扣推文内容，按人设，1~3 句；不想评论可留空）","comments":[{"name":"网名","handle":"英文id","type":"fan/hater/neutral","text":"评论"}]}。网友评论 2~4 条，各不相同、具体、像真实网友，不要空泛套话。`,
+            `推文：${tw.text || ''}${tw.img ? '（附图）' : ''}\n请输出 JSON：`, prefill));
+        if (!j) throw new Error('API 没有返回内容');
+    } catch (e) {
+        tw.pending = false;
+        if (S().offline) { tw.comments.push(...fbComments(2, tw.comments)); }
+        else tw.err = shortErr(e);
+        save(); render(); return;
+    }
+    const cs = dedupeComments((Array.isArray(j.comments) ? j.comments : []).slice(0, 5).map(c => ({ id: uid(), who: fanFrom(c), text: String(c.text || '').trim(), ts: Date.now(), likes: rnd(0, 20) })), tw.comments);
+    if (j.char) { await sleep(typingDelay(j.char)); cs.unshift({ id: uid(), who: { n: charDisp(), h: charHandle(), me: 'c' }, text: String(j.char).slice(0, 200), ts: Date.now(), likes: rnd(1, 30) }); notify('reply', charDisp() + ' 评论了你的推文', tw.id); }
+    tw.pending = false; tw.comments.push(...cs); tw.likes += rnd(3, 60); tw.views += rnd(50, 900);
     save(); render();
 }
 function notify(kind, text, ref) {
@@ -310,7 +570,6 @@ async function shrink(file, max = 900) {
 function pickFile(multiple = false) {
     return new Promise(res => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.multiple = multiple; i.onchange = () => res(Array.from(i.files || [])); i.click(); });
 }
-/* 方形 / 横幅 裁剪器 */
 async function cropper(file, ratio = 1, outW = 320) {
     const src = await readFile(file); const img = await loadImg(src);
     return new Promise(resolve => {
@@ -327,13 +586,14 @@ async function cropper(file, ratio = 1, outW = 320) {
             x = Math.min(0, Math.max(W - iw, x)); y = Math.min(0, Math.max(H - ih, y));
             im.style.width = iw + 'px'; im.style.height = ih + 'px'; im.style.transform = `translate(${x}px,${y}px)`;
         }
-        requestAnimationFrame(() => { const s = base; lay(); x = (W - img.width * base) / 2; y = (H - img.height * base) / 2; lay(); });
+        requestAnimationFrame(() => { lay(); x = (W - img.width * base) / 2; y = (H - img.height * base) / 2; lay(); });
         let drag = null;
         cv.addEventListener('pointerdown', e => { drag = [e.clientX - x, e.clientY - y]; cv.setPointerCapture(e.pointerId); });
         cv.addEventListener('pointermove', e => { if (!drag) return; x = e.clientX - drag[0]; y = e.clientY - drag[1]; lay(); });
         cv.addEventListener('pointerup', () => { drag = null; });
         zr.addEventListener('input', () => { const cx = W / 2, cy = H / 2, oz = z; z = Number(zr.value); x = cx - (cx - x) * z / oz; y = cy - (cy - y) * z / oz; lay(); });
         box.addEventListener('click', e => {
+            e.stopPropagation();
             const b = e.target.closest('[data-c]'); if (!b) return;
             if (b.dataset.c === 'ok') {
                 const s = base * z, c = document.createElement('canvas'); c.width = outW; c.height = Math.round(outW / ratio);
@@ -345,13 +605,14 @@ async function cropper(file, ratio = 1, outW = 320) {
 }
 
 /* ---------------- 界面 ---------------- */
-const UI = { open: false, tab: 'home', sub: null, tw: null, draft: { text: '', imgs: [] } };
-let ROOT = null, FAB = null;
+const UI = { open: false, full: false, tab: 'home', sub: null, tw: null, draft: { text: '', imgs: [] }, quote: null, sheet: null, drawer: false, q: '', tweetErr: '' };
+let ROOT = null, FAB = null, FRAME = null;
 
 function avImg(src, cls = '', act = '') { return `<img class="xph-av ${cls}" src="${esc(src)}" ${act ? 'data-a="' + act + '"' : ''} alt="">`; }
 function whoAv(w) { if (w.me === 'c') return charAv(); if (w.me === 'u') return meAv(); return letterAv(w.n, w.c || '#9ca3af'); }
 function tweetAuthor(t) { return t.by === 'u' ? { n: userName(), h: meHandle(), me: 'u' } : { n: charDisp(), h: charHandle(), me: 'c', v: true }; }
 function linkify(t) { return esc(t).replace(/(#[^\s#]+)/g, '<span class="xph-link">$1</span>').replace(/(@\w+)/g, '<span class="xph-link">$1</span>'); }
+const errLine = (reason, act, attrs = '') => `<button class="xph-err" data-a="${act}" ${attrs}>发送失败 · 点我重试<span>${esc(reason || '')}</span></button>`;
 
 function tweetHTML(t, detail = false) {
     const a = tweetAuthor(t);
@@ -361,43 +622,71 @@ function tweetHTML(t, detail = false) {
         <button class="xph-act rt">${ic('rt')}<span>${fmtN(t.rts)}</span></button>
         <button class="xph-act lk ${t.liked ? 'on' : ''}" data-a="like" data-id="${t.id}">${ic('heart')}<span>${fmtN(t.likes)}</span></button>
         <button class="xph-act">${ic('views')}<span>${fmtN(t.views)}</span></button></div>`;
-    if (detail) return `<div class="xph-detail"><div class="xph-row">${avImg(whoAv(a))}<div class="xph-nm"><b>${esc(a.n)}${a.v ? VERI : ''}</b><span class="xph-g">@${esc(a.h)}</span></div></div>
-        <div class="xph-text big">${linkify(t.text)}</div>${img}<div class="xph-g xph-meta">${clock(t.ts)} · ${new Date(t.ts).toLocaleDateString('zh-CN')} · <b>${fmtN(t.views)}</b> 查看</div>${acts}</div>`;
+    const off = t.off ? '<span class="xph-off">离线回复</span>' : '';
+    const st = t.pending ? `<div class="xph-g xph-small xph-pend">评论加载中…</div>` : t.err ? errLine(t.err, 'retryt', `data-id="${t.id}"`) : '';
+    if (detail) return `<div class="xph-detail"><div class="xph-row">${avImg(whoAv(a), '', a.me === 'c' ? 'goprofile' : '')}<div class="xph-nm"><b>${esc(a.n)}${a.v ? VERI : ''}</b><span class="xph-g">@${esc(a.h)}</span></div></div>
+        <div class="xph-text big">${linkify(t.text)}</div>${img}<div class="xph-g xph-meta">${clock(t.ts)} · ${new Date(t.ts).toLocaleDateString('zh-CN')} · <b>${fmtN(t.views)}</b> 查看 ${off}</div>${acts}${st}</div>`;
     return `<article class="xph-post" data-a="open" data-id="${t.id}">${avImg(whoAv(a), '', a.me === 'c' ? 'goprofile' : '')}<div class="xph-pb">
         <div class="xph-ph"><b>${esc(a.n)}</b>${a.v ? VERI : ''}<span class="xph-g">@${esc(a.h)} · ${fmtT(t.ts)}</span></div>
-        <div class="xph-text">${linkify(t.text)}</div>${img}${acts}</div></article>`;
+        <div class="xph-text">${linkify(t.text)}</div>${img}${acts}${st}</div></article>`;
 }
 function commentHTML(c, tw) {
     const w = c.who;
+    const st = c.pending ? `<div class="xph-g xph-small xph-pend">${esc(charDisp())} 正在输入…</div>` : c.err ? errLine(c.err, 'retryc', `data-tw="${tw.id}" data-cm="${c.id}"`) : '';
     return `<div class="xph-post xph-cm">${avImg(whoAv(w))}<div class="xph-pb"><div class="xph-ph"><b>${esc(w.n)}</b>${w.me === 'c' ? VERI : ''}<span class="xph-g">@${esc(w.h)} · ${fmtT(c.ts)}</span></div>
-        <div class="xph-g xph-re">回复 <span class="xph-link">@${esc(c.re || tweetAuthor(tw).h)}</span></div><div class="xph-text">${linkify(c.text)}</div></div></div>`;
+        <div class="xph-g xph-re">回复 <span class="xph-link">@${esc(c.re || tweetAuthor(tw).h)}</span></div><div class="xph-text">${linkify(c.text)}</div>${c.off ? '<span class="xph-off">离线回复</span>' : ''}${st}</div></div>`;
 }
 
+function winBtns() { return UI.full ? `<button class="xph-ib" data-a="shrink" title="小窗">${ic('shrink')}</button><button class="xph-ib" data-a="min" title="收起成气泡">${ic('min')}</button>` : ''; }
 function barHTML(title, back = false, right = '') {
-    return `<div class="xph-bar">${back ? `<button class="xph-ib" data-a="back">${ic('back')}</button>` : avImg(meAv(), 'sm', 'meav')}
-        ${title ? `<b class="xph-h2">${title}</b>` : `<span class="xph-sp xph-c">${XLOGO}</span>`}<span class="xph-sp"></span>${right}
-        <button class="xph-ib" data-a="settings" title="设置">${ic('gear')}</button><button class="xph-ib" data-a="min" title="最小化">${ic('min')}</button></div>`;
+    return `<div class="xph-bar">${back ? `<button class="xph-ib" data-a="back">${ic('back')}</button>` : avImg(meAv(), 'sm', 'drawer')}
+        ${title ? `<b class="xph-h2">${title}</b>` : `<span class="xph-c">${XLOGO}</span>`}<span class="xph-sp"></span>${right}${winBtns()}</div>`;
 }
 function navHTML() {
     const d = D(); const nU = d ? d.notifs.filter(n => !n.read).length : 0; const dU = d ? d.unread : 0;
-    return `<nav class="xph-nav">${[['home', 'home'], ['profile', 'user'], ['dm', 'mail'], ['notif', 'bell']].map(([t, i]) =>
-        `<button class="${UI.tab === t && !UI.sub ? 'on' : ''}" data-a="tab" data-t="${t}">${ic(i)}${t === 'dm' && dU ? `<span class="xph-dot">${dU}</span>` : ''}${t === 'notif' && nU ? `<span class="xph-dot">${nU}</span>` : ''}</button>`).join('')}</nav>`;
+    const cur = UI.sub && UI.sub !== 'tweet' && UI.sub !== 'profile' ? '' : UI.tab;
+    return `<nav class="xph-nav">${['home', 'search', 'comm', 'notif', 'dm'].map(t => {
+        const n = t === 'dm' ? dU : t === 'notif' ? nU : 0; const on = cur === t && !UI.sub;
+        return `<button class="${on ? 'on' : ''}" data-a="tab" data-t="${t}" aria-label="${t}">${tabIc(t, on)}${n ? `<span class="xph-dot">${n > 99 ? '99+' : n}</span>` : ''}</button>`;
+    }).join('')}</nav>`;
 }
+function grip() { return UI.full ? '' : `<div class="xph-grip" data-drag="1"><span class="xph-pill"></span><button class="xph-gb" data-a="expand" title="全屏">${ic('expand')}</button><button class="xph-gb" data-a="min" title="收起成气泡">${ic('min')}</button></div>`; }
 
 function viewHome(d) {
     const list = d.tweets.slice().sort((a, b) => b.ts - a.ts);
-    return barHTML('') + `<div class="xph-tabs"><button class="on">为你推荐</button><button>正在关注</button></div>
+    const gen = busy.tweet ? `<span class="xph-g">${esc(charDisp())} 正在写推文…</span>` : UI.tweetErr ? errLine(UI.tweetErr, 'gentweet') : '<span class="xph-g">想看 TA 现在在想什么？</span>';
+    return barHTML('', false, `<button class="xph-ib" data-a="settings" title="设置">${ic('gear')}</button>`) + `<div class="xph-tabs"><button class="on">为你推荐</button><button>正在关注</button></div>
         <div class="xph-scroll">
-        <div class="xph-gen"><span class="xph-g">${busy.tweet ? `${esc(charDisp())} 正在输入推文…` : '想看 TA 现在在想什么？'}</span><button class="xph-btn ol" data-a="gentweet" ${busy.tweet ? 'disabled' : ''}>${ic('spark')}让他发一条</button></div>
-        ${list.length ? list.map(t => tweetHTML(t)).join('') : `<div class="xph-empty"><b>还没有推文</b><span>酒馆里角色回复后会自动发推，也可以点上方「让他发一条」。</span></div>`}
+        <div class="xph-gen">${gen}<button class="xph-btn ol" data-a="gentweet" ${busy.tweet ? 'disabled' : ''}>${ic('spark')}让 TA 发一条</button></div>
+        ${list.length ? list.map(t => tweetHTML(t)).join('') : `<div class="xph-empty"><b>还没有推文</b><span>酒馆里角色回复后偶尔会自动发推，也可以点上方「让 TA 发一条」。</span></div>`}
         </div><button class="xph-fab" data-a="compose">${ic('feather')}</button>`;
+}
+function searchResults(d, q) {
+    q = String(q || '').trim().toLowerCase(); if (!q) return `<div class="xph-empty"><span>搜索推文、评论和账号</span></div>`;
+    const accs = new Map();
+    const add = w => { const k = w.h; if (!accs.has(k) && ((w.n || '').toLowerCase().includes(q) || k.toLowerCase().includes(q))) accs.set(k, w); };
+    add({ n: charDisp(), h: charHandle(), me: 'c' }); add({ n: userName(), h: meHandle(), me: 'u' });
+    d.tweets.forEach(t => t.comments.forEach(c => add(c.who)));
+    const tws = d.tweets.filter(t => (t.text || '').toLowerCase().includes(q) || t.comments.some(c => (c.text || '').toLowerCase().includes(q))).sort((a, b) => b.ts - a.ts);
+    return (accs.size ? `<div class="xph-lbl">账号</div>` + [...accs.values()].slice(0, 8).map(w => `<div class="xph-li" ${w.me === 'c' ? 'data-a="goprofile"' : ''}>${avImg(whoAv(w))}<div class="xph-bd"><div class="xph-t1"><b>${esc(w.n)}</b>${w.me === 'c' ? VERI : ''}</div><div class="xph-g">@${esc(w.h)}</div></div></div>`).join('') : '') +
+        (tws.length ? `<div class="xph-lbl">帖子</div>` + tws.map(t => tweetHTML(t)).join('') : '') +
+        (!accs.size && !tws.length ? `<div class="xph-empty"><b>没有找到「${esc(q)}」</b></div>` : '');
+}
+function viewSearch(d) {
+    return `<div class="xph-bar">${avImg(meAv(), 'sm', 'drawer')}<div class="xph-sbox"><svg class="xi" viewBox="0 0 24 24">${TAB_IC.search[0]}</svg><input id="xph-q" placeholder="搜索" value="${esc(UI.q)}" autocomplete="off"></div>${winBtns()}</div>
+        <div class="xph-scroll" id="xph-sres">${searchResults(d, UI.q)}</div>`;
+}
+function viewComm(d) {
+    const fans = []; d.tweets.slice().sort((a, b) => b.ts - a.ts).forEach(t => t.comments.forEach(c => { if (!c.who.me) fans.push({ c, t }); }));
+    const posts = fans.slice(0, 30).map(({ c, t }) => `<article class="xph-post" data-a="open" data-id="${t.id}">${avImg(whoAv(c.who))}<div class="xph-pb"><div class="xph-ph"><b>${esc(c.who.n)}</b><span class="xph-g">@${esc(c.who.h)} · ${fmtT(c.ts)}</span></div><div class="xph-text">${linkify(c.text)}</div><div class="xph-g xph-small">在 ${esc(charDisp())} 的帖子下</div></div></article>`).join('');
+    return barHTML('社群') + `<div class="xph-scroll"><div class="xph-comm"><div class="xph-cban" style="${artistOn() ? `background-image:url('${artUrl('banner')}')` : ''}"></div><b>${esc(charDisp())} 的同好会</b><span class="xph-g">${fmtN(d.followers)} 位成员 · 公开</span></div>${posts || '<div class="xph-empty"><span>还没有人在这里聊天</span></div>'}</div>`;
 }
 function viewProfile(d) {
     const mine = d.tweets.filter(t => t.by === 'c').sort((a, b) => b.ts - a.ts);
     const banner = d.banner ? `style="background-image:url('${esc(d.banner)}')"` : (artistOn() ? `style="background-image:url('${artUrl('banner')}')"` : '');
     const ptab = UI.ptab || 'posts';
     const gal = ptab === 'media' ? `<div class="xph-grid">${(artistOn() ? ART_LIST : []).map(n => `<img src="${artUrl(n)}" data-a="view" data-src="art:${n}" alt="">`).join('')}${mine.filter(t => t.img && !t.img.startsWith('art:')).map(t => `<img src="${esc(t.img)}" data-a="view" data-src="${esc(t.img)}" alt="">`).join('')}</div>${!artistOn() ? '<div class="xph-empty"><span>开启「画师模式」后这里会出现画廊。</span></div>' : ''}` : (mine.map(t => tweetHTML(t)).join('') || '<div class="xph-empty"><span>还没有发过推文</span></div>');
-    return barHTML(esc(charDisp()), false) + `<div class="xph-scroll">
+    return barHTML(esc(charDisp()), true) + `<div class="xph-scroll">
         <div class="xph-banner" ${banner}></div>
         <div class="xph-prof"><div class="xph-pav">${avImg(charAv(), 'lg')}</div><button class="xph-btn ol xph-edit" data-a="editprof">编辑资料</button>
         <div class="xph-pn"><b>${esc(charDisp())}</b>${VERI}</div><div class="xph-g">@${esc(charHandle())}</div>
@@ -405,35 +694,43 @@ function viewProfile(d) {
         <div class="xph-g xph-joined">${ic('cal')}2026年加入</div>
         <div class="xph-ff"><span><b>${d.following || (d.following = rnd(60, 300))}</b> <span class="xph-g">正在关注</span></span><span><b>${fmtN(d.followers)}</b> <span class="xph-g">关注者</span></span></div></div>
         <div class="xph-tabs"><button class="${ptab === 'posts' ? 'on' : ''}" data-a="ptab" data-t="posts">帖子</button><button class="${ptab === 'media' ? 'on' : ''}" data-a="ptab" data-t="media">画廊</button></div>
-        ${gal}</div><button class="xph-fab" data-a="gentweet" title="让他发一条">${ic('spark')}</button>`;
+        ${gal}</div><button class="xph-fab" data-a="gentweet" title="让 TA 发一条">${ic('spark')}</button>`;
 }
 function viewDMList(d) {
-    const last = d.dm[d.dm.length - 1];
-    return barHTML('私信') + `<div class="xph-scroll"><div class="xph-li" data-a="dmchat">${avImg(charAv())}<div class="xph-bd">
+    const last = d.dm.filter(m => !m.recalled).slice(-1)[0];
+    return barHTML('私信', false, `<button class="xph-ib" data-a="settings" title="设置">${ic('gear')}</button>`) + `<div class="xph-scroll"><div class="xph-li" data-a="dmchat">${avImg(charAv())}<div class="xph-bd">
         <div class="xph-t1"><b>${esc(charDisp())}</b><span class="xph-g">@${esc(charHandle())}${last ? ' · ' + fmtT(last.ts) : ''}</span></div>
         <div class="xph-t2 ${d.unread ? 'un' : ''}">${last ? esc(last.img ? '[图片]' : last.text) : '开始聊天吧'}</div></div>${d.unread ? '<i class="xph-ud"></i>' : ''}</div></div>`;
 }
-function viewDMChat(d) {
+function quoteBox(q, cls = '') { return `<div class="xph-quo ${cls}"><b>${esc(q.from === 'me' ? userName() : charDisp())}</b><span>${esc(q.img ? '[图片]' : String(q.text || '').slice(0, 60))}</span></div>`; }
+function dmMsgsHTML(d) {
     let prevDay = '';
-    const ms = d.dm.map((m, i) => {
+    const vis = d.dm;
+    return vis.map((m, i) => {
         const day = new Date(m.ts).toLocaleDateString('zh-CN'); const sep = day !== prevDay ? `<div class="xph-day">${day}</div>` : ''; prevDay = day;
-        const out = m.from === 'me'; const next = d.dm[i + 1]; const tail = !next || next.from !== m.from;
-        const body = m.img ? `<img class="xph-dimg" src="${esc(imgSrc(m.img))}" data-a="view" data-src="${esc(m.img)}" alt="">` : `<div class="xph-bub ${out ? 'out' : 'in'}">${esc(m.text)}</div>`;
-        return sep + `<div class="xph-msg ${out ? 'out' : 'in'} ${tail ? 'tail' : ''}">${tail ? avImg(out ? meAv() : charAv(), 'dav') : '<i class="xph-avsp"></i>'}<div class="xph-mcol">${body}${tail ? `<span class="xph-g xph-mt">${clock(m.ts)}</span>` : ''}</div></div>`;
-    }).join('');
-    return `<div class="xph-bar xph-dmh"><button class="xph-ib" data-a="back">${ic('back')}</button>${avImg(charAv(), 'sm')}<div class="xph-dmn"><b>${esc(charDisp())}</b><span class="xph-g">@${esc(charHandle())}</span></div><span class="xph-sp"></span><button class="xph-ib" data-a="min" title="最小化">${ic('min')}</button></div>
-        <div class="xph-scroll xph-chat" id="xph-chat"><div class="xph-dmtop">${avImg(charAv(), 'lg')}<b>${esc(charDisp())}</b><span class="xph-g">@${esc(charHandle())}</span></div>${ms}
-        ${busy.dm ? `<div class="xph-msg in tail">${avImg(charAv(), 'dav')}<div class="xph-mcol"><div class="xph-bub in xph-typing"><i></i><i></i><i></i></div></div></div>` : ''}</div>
-        <div class="xph-inp"><button class="xph-ib blue" data-a="dmimg">${ic('img')}</button><div class="xph-field"><textarea id="xph-dmt" rows="1" placeholder="开始一条新消息"></textarea></div><button class="xph-ib blue" data-a="dmsend">${ic('send')}</button></div>`;
+        if (m.recalled) return sep + `<div class="xph-sys">${m.from === 'me' ? '你' : esc(charDisp())}撤回了一条消息</div>` + (m.err ? `<div class="xph-errrow out">${errLine(m.err, 'retry', `data-mid="${m.id}"`)}</div>` : '');
+        const out = m.from === 'me'; let j = i + 1; while (vis[j] && vis[j].recalled) j++; const next = vis[j]; const tail = !next || next.from !== m.from || next.ts - m.ts > 300000 || !!next.q;
+        const body = m.img ? `<img class="xph-dimg" src="${esc(imgSrc(m.img))}" data-a="view" data-src="${esc(m.img)}" data-mid="${m.id}" alt="">` : `<div class="xph-bub ${out ? 'out' : 'in'}" data-mid="${m.id}">${esc(m.text)}</div>`;
+        const meta = [m.react ? `<span class="xph-react">${m.react}</span>` : '', m.off ? '<span class="xph-off">离线回复</span>' : '', tail ? `<span class="xph-g xph-mt">${clock(m.ts)}</span>` : ''].join('');
+        const err = m.err ? errLine(m.err, 'retry', `data-mid="${m.id}"`) : '';
+        return sep + `<div class="xph-msg ${out ? 'out' : 'in'} ${tail ? 'tail' : ''}" data-mid="${m.id}">${tail ? avImg(out ? meAv() : charAv(), 'dav') : '<i class="xph-avsp"></i>'}<div class="xph-mcol">${m.q ? quoteBox(m.q) : ''}${body}${meta ? `<div class="xph-meta2">${meta}</div>` : ''}${err}</div></div>`;
+    }).join('') + (busy.dm ? `<div class="xph-msg in tail">${avImg(charAv(), 'dav')}<div class="xph-mcol"><div class="xph-bub in xph-typing"><i></i><i></i><i></i></div><span class="xph-g xph-mt">正在输入…</span></div></div>` : '');
+}
+function viewDMChat(d) {
+    const q = UI.quote ? d.dm.find(m => m.id === UI.quote) : null;
+    return `<div class="xph-bar xph-dmh"><button class="xph-ib" data-a="back">${ic('back')}</button>${avImg(charAv(), 'sm', 'goprofile')}<div class="xph-dmn" data-a="goprofile"><b>${esc(charDisp())}</b><span class="xph-g">@${esc(charHandle())}</span></div><span class="xph-sp"></span><button class="xph-ib" data-a="goprofile" title="信息">${ic('info')}</button>${winBtns()}</div>
+        <div class="xph-scroll xph-chat" id="xph-chat"><div class="xph-dmtop">${avImg(charAv(), 'lg')}<b>${esc(charDisp())}</b><span class="xph-g">@${esc(charHandle())}</span></div>${dmMsgsHTML(d)}</div>
+        <div class="xph-qbar" ${q ? '' : 'hidden'}>${q ? quoteBox({ from: q.from, text: q.text, img: q.img }, 'bar') + `<button class="xph-ib" data-a="unquote">${ic('x')}</button>` : ''}</div>
+        <div class="xph-inp xph-dminp"><button class="xph-ib blue" data-a="dmimg" title="图片">${ic('img')}</button><button class="xph-ib blue" data-a="gifs" title="GIF">${ic('gif')}</button><button class="xph-ib blue" data-a="emojis" title="表情">${ic('emoji')}</button><div class="xph-field"><textarea id="xph-dmt" rows="1" placeholder="开始一条新消息"></textarea></div><button class="xph-ib blue" data-a="dmsend">${ic('send')}</button></div>`;
 }
 function viewNotif(d) {
     d.notifs.forEach(n => n.read = true); save(); setTimeout(updFab, 0);
-    const icon = { dm: 'mail', tweet: 'spark', reply: 'reply', like: 'heart' };
-    return barHTML('通知') + `<div class="xph-scroll">${d.notifs.map(n => `<div class="xph-li xph-nt" data-a="${n.kind === 'dm' ? 'dmchat' : 'open'}" data-id="${n.ref || ''}"><span class="xph-nic ${n.kind}">${ic(icon[n.kind] || 'bell')}</span><div class="xph-bd">${avImg(n.kind === 'like' ? letterAv('♥', '#f4a6c0') : charAv(), 'sm')}<div class="xph-t3">${esc(n.text)}</div><div class="xph-g xph-small">${fmtT(n.ts)}</div></div></div>`).join('') || '<div class="xph-empty"><b>暂无通知</b></div>'}</div>`;
+    const icn = { dm: 'mail', tweet: 'spark', reply: 'reply', like: 'heart' };
+    return barHTML('通知', false, `<button class="xph-ib" data-a="settings" title="设置">${ic('gear')}</button>`) + `<div class="xph-scroll">${d.notifs.map(n => `<div class="xph-li xph-nt" data-a="${n.kind === 'dm' ? 'dmchat' : 'open'}" data-id="${n.ref || ''}"><span class="xph-nic ${n.kind}">${n.kind === 'dm' ? tabIc('dm', false) : ic(icn[n.kind] || 'spark')}</span><div class="xph-bd">${avImg(n.kind === 'like' ? letterAv('♥', '#f4a6c0') : charAv(), 'sm')}<div class="xph-t3">${esc(n.text)}</div><div class="xph-g xph-small">${fmtT(n.ts)}</div></div></div>`).join('') || '<div class="xph-empty"><b>暂无通知</b></div>'}</div>`;
 }
 function viewTweet(d) {
     const t = d.tweets.find(x => x.id === UI.tw); if (!t) { UI.sub = null; return viewHome(d); }
-    return barHTML('帖子', true) + `<div class="xph-scroll">${tweetHTML(t, true)}${t.comments.map(c => commentHTML(c, t)).join('')}<div style="height:70px"></div></div>
+    return barHTML('帖子', true) + `<div class="xph-scroll">${tweetHTML(t, true)}${t.comments.map(c => commentHTML(c, t)).join('')}<div style="height:24px"></div></div>
         <div class="xph-inp">${avImg(meAv(), 'sm')}<div class="xph-field"><textarea id="xph-cmt" rows="1" placeholder="发布你的回复"></textarea></div><button class="xph-btn" data-a="comment" data-id="${t.id}">回复</button></div>`;
 }
 function viewCompose() {
@@ -453,8 +750,9 @@ function viewEdit(d) {
         <label>简介<textarea id="xph-eb" rows="3" maxlength="160">${esc(d.bio || '')}</textarea></label>
         <div class="xph-rowb"><button class="xph-btn ol" data-a="resetav">恢复酒馆头像</button><button class="xph-btn ol" data-a="resetbanner">清除头图</button></div></div></div>`;
 }
+function wiCount(d) { return d ? Object.values(d.wi.books).reduce((a, v) => a + (v || []).length, 0) : 0; }
 function viewSettings() {
-    const s = S(), a = s.api;
+    const s = S(), a = s.api, d = D();
     return `<div class="xph-bar"><button class="xph-ib" data-a="back">${ic('back')}</button><b class="xph-h2">设置</b><span class="xph-sp"></span><button class="xph-btn" data-a="savesettings">保存</button></div>
     <div class="xph-scroll xph-form">
         <h4>API 连接</h4>
@@ -464,43 +762,124 @@ function viewSettings() {
         <label>API Key（只保存在本地）<input id="xph-key" type="password" value="${esc(a.key)}" placeholder="sk-..." autocomplete="off"></label>
         <label>模型<div class="xph-rowb"><input id="xph-model" value="${esc(a.model)}" placeholder="模型名" list="xph-models"><button class="xph-btn ol" data-a="models">获取</button></div><datalist id="xph-models"></datalist><select id="xph-msel" hidden></select></label>
         <label>温度 <span id="xph-tv">${a.temp}</span><input id="xph-temp" type="range" min="0" max="2" step="0.05" value="${a.temp}"></label>
-        <label>最大回复长度<input id="xph-mt" type="number" min="100" max="4000" value="${a.maxTokens}"></label></div>
+        <label>最大回复长度（tokens）<input id="xph-mt" type="number" min="100" max="4000" value="${a.maxTokens}"></label></div>
         <div class="xph-rowb"><button class="xph-btn ol" data-a="test">测试连接</button><span class="xph-g" id="xph-tres"></span></div>
+        <h4>回复</h4>
+        <label>回复长度<div class="xph-seg">${[['short', '短'], ['mid', '中'], ['long', '长']].map(([k, n]) => `<button class="${s.replyLen === k ? 'on' : ''}" data-a="rlen" data-v="${k}">${n}</button>`).join('')}</div></label>
+        <label>额外提示词（会加进所有小手机生成里）<textarea id="xph-extra" rows="3" placeholder="例如：多用颜文字；称呼我为宝宝">${esc(s.extra)}</textarea></label>
+        <label>两次请求最少间隔（秒）<input id="xph-mi" type="number" min="0" max="120" value="${s.minInterval}"></label>
+        <label class="xph-sw"><span>离线回复（API 失败时用内置台词顶上，带「离线回复」标记）</span><input type="checkbox" id="xph-off" ${s.offline ? 'checked' : ''}></label>
+        <h4>酒馆预设与世界书</h4>
+        <label class="xph-sw"><span>使用酒馆预设（把所选预设的提示词加到小手机生成前面）</span><input type="checkbox" id="xph-usep" ${s.usePresets ? 'checked' : ''}></label>
+        <div class="xph-li xph-set" data-a="gopresets">${ic('list')}<div class="xph-bd"><b>选择预设</b><div class="xph-g xph-small">${s.presets.length ? esc(s.presets.join('、')) : '未选择'}</div></div>${ic('chev')}</div>
+        <div class="xph-li xph-set" data-a="gowi">${ic('book')}<div class="xph-bd"><b>世界书</b><div class="xph-g xph-small">${wiCount(d) ? `已勾选 ${wiCount(d)} 个条目（当前角色）` : '未选择：自动读取酒馆当前激活的世界书'}</div></div>${ic('chev')}</div>
         <h4>自动发推</h4>
-        <label class="xph-sw"><span>酒馆角色回复后自动发推</span><input type="checkbox" id="xph-auto" ${s.auto ? 'checked' : ''}></label>
+        <label class="xph-sw"><span>酒馆角色回复后偶尔自动发推（忙碌或 API 限流时自动跳过）</span><input type="checkbox" id="xph-auto" ${s.auto ? 'checked' : ''}></label>
         <label>发推概率 <span id="xph-pv">${s.prob}%</span><input id="xph-prob" type="range" min="0" max="100" step="5" value="${s.prob}"></label>
-        <label>冷却（至少隔几条回复）<input id="xph-cd" type="number" min="0" max="50" value="${s.cooldown}"></label>
+        <label>冷却（分钟）<input id="xph-cd" type="number" min="0" max="600" value="${s.cooldownMin}"></label>
         <label class="xph-sw"><span>画师模式（推文可以配画；迟宵自动开启）</span><input type="checkbox" id="xph-artist" ${s.artist ? 'checked' : ''}></label>
         <h4>我的账号</h4>
         <div class="xph-rowb">${avImg(meAv(), 'sm')}<button class="xph-btn ol" data-a="upmeav">更换我的头像</button><button class="xph-btn ol" data-a="resetmeav">恢复默认</button></div>
         <label>我的用户名（@后面）<input id="xph-mh" value="${esc(meHandle())}" maxlength="15"></label>
         <h4>数据（当前角色：${esc(charName())}）</h4>
         <div class="xph-rowb"><button class="xph-btn ol" data-a="export">${ic('dl')}导出</button><button class="xph-btn ol" data-a="import">导入</button><button class="xph-btn ol warn" data-a="clear">${ic('trash')}清空</button></div>
-        <p class="xph-g xph-small">数据按角色分别保存在本地扩展设置中。v1.0.0</p>
+        <p class="xph-g xph-small">数据按角色分别保存在本地扩展设置中。v${VER}</p>
     </div>`;
 }
+function viewPresets() {
+    const s = S(); const all = UI.presetList;
+    if (!all) { listPresets(true).then(p => { UI.presetList = p; render(); }).catch(() => { UI.presetList = {}; render(); }); }
+    const names = all ? Object.keys(all) : [];
+    return `<div class="xph-bar"><button class="xph-ib" data-a="back">${ic('back')}</button><b class="xph-h2">选择酒馆预设</b></div>
+        <div class="xph-scroll xph-form"><p class="xph-g xph-small">可多选。所选预设里启用的提示词（主提示、越狱、自定义条目）和预填会加到小手机生成里。需要在设置里打开「使用酒馆预设」。</p>
+        ${!all ? '<div class="xph-empty"><span>读取中…</span></div>' : names.length ? names.map(n => `<label class="xph-chk"><input type="checkbox" data-pre="${esc(n)}" ${s.presets.includes(n) ? 'checked' : ''}><span>${esc(n)}</span></label>`).join('') : '<div class="xph-empty"><span>没有读到聊天补全预设</span></div>'}</div>`;
+}
+function viewWI(d) {
+    if (!UI.wiNames) { wiNames().then(n => { UI.wiNames = n || []; render(); }); }
+    const books = d.wi.books; const names = UI.wiNames || [];
+    const open = UI.wiOpen;
+    let body = '';
+    if (!UI.wiNames) body = '<div class="xph-empty"><span>读取中…</span></div>';
+    else if (!names.length) body = '<div class="xph-empty"><span>没有找到世界书</span></div>';
+    else body = names.map(n => {
+        const on = !!books[n]; const isOpen = open === n;
+        let inner = '';
+        if (isOpen) {
+            const data = WIC[n];
+            if (!data) { wiLoad(n).then(() => render()); inner = '<div class="xph-g xph-small xph-pad">读取条目中…</div>'; }
+            else {
+                const es = wiEntries(data); const set = new Set((books[n] || []).map(String));
+                inner = `<div class="xph-wtools"><input class="xph-wsearch" data-book="${esc(n)}" placeholder="搜索条目"><button class="xph-btn ol" data-a="wiall" data-book="${esc(n)}">全选</button><button class="xph-btn ol" data-a="winone" data-book="${esc(n)}">全不选</button></div>` +
+                    (es.map(e => `<label class="xph-chk xph-went" data-txt="${esc((entryLabel(e) + ' ' + (e.key || []).join(' ') + ' ' + String(e.content).slice(0, 200)).toLowerCase())}"><input type="checkbox" data-book="${esc(n)}" data-uid="${esc(e.uid)}" ${set.has(String(e.uid)) ? 'checked' : ''}><span><b>${esc(entryLabel(e))}</b>${e.constant ? '<i class="xph-tag">常驻</i>' : ''}<em class="xph-g">${esc((e.key || []).join('、') || String(e.content).slice(0, 40))}</em></span></label>`).join('') || '<div class="xph-g xph-small xph-pad">这本世界书没有条目</div>');
+            }
+        }
+        return `<div class="xph-wbook ${isOpen ? 'open' : ''}"><div class="xph-wh"><input type="checkbox" data-wbook="${esc(n)}" ${on ? 'checked' : ''}><b data-a="wiopen" data-book="${esc(n)}">${esc(n)}</b><span class="xph-g xph-small">${on ? (books[n] || []).length + ' 条' : ''}</span><button class="xph-ib" data-a="wiopen" data-book="${esc(n)}">${ic('chev', isOpen ? 'rot' : '')}</button></div>${inner}</div>`;
+    }).join('');
+    return `<div class="xph-bar"><button class="xph-ib" data-a="back">${ic('back')}</button><b class="xph-h2">世界书</b></div>
+        <div class="xph-scroll xph-form"><p class="xph-g xph-small">按角色保存。勾选世界书后展开，勾选要用的条目；只有勾选的条目会进入小手机的提示词（常驻条目总会加入，其余按关键词匹配最近聊天）。都不选时，自动读取酒馆当前激活的世界书。</p>${body}</div>`;
+}
+function sheetHTML() {
+    const sh = UI.sheet; if (!sh) return '';
+    const d = D();
+    let inner = '';
+    if (sh.type === 'msg') {
+        const m = d && d.dm.find(x => x.id === sh.id); if (!m) return '';
+        const mine = m.from === 'me';
+        const items = [['quote', 'reply', '回复'], m.text ? ['copy', 'copy', '复制'] : null, mine ? ['recall', 'undo', '撤回'] : ['regen', 'regen', '重新生成'], ['del', 'trash', '删除']].filter(Boolean);
+        inner = `<div class="xph-reacts">${REACTS.map(r => `<button data-a="react" data-r="${r}" class="${m.react === r ? 'on' : ''}">${r}</button>`).join('')}</div>` +
+            items.map(([k, i, n]) => `<button class="xph-si ${k === 'del' ? 'warn' : ''}" data-a="m_${k}">${ic(i)}<span>${n}</span></button>`).join('');
+    } else if (sh.type === 'emoji') inner = `<div class="xph-emo">${EMOJIS.map(e => `<button data-a="emo" data-e="${e}">${e}</button>`).join('')}</div>`;
+    else if (sh.type === 'gif') inner = `<div class="xph-lbl">GIF · 画廊</div><div class="xph-pick">${ART_LIST.map(n => `<img src="${artUrl(n)}" data-a="sendart" data-n="${n}" alt="">`).join('')}</div>`;
+    return `<div class="xph-sheetbg" data-a="closesheet"></div><div class="xph-sheet"><i class="xph-handle"></i>${inner}</div>`;
+}
+function drawerHTML() {
+    if (!UI.drawer) return ''; const d = D();
+    return `<div class="xph-sheetbg" data-a="closedrawer"></div><aside class="xph-drawer">${avImg(meAv(), '', 'settings')}<b class="xph-dname">${esc(userName())}</b><span class="xph-g">@${esc(meHandle())}</span>
+        <div class="xph-ff"><span><b>${d ? d.following || 128 : 0}</b> <span class="xph-g">正在关注</span></span><span><b>1</b> <span class="xph-g">关注者</span></span></div>
+        <nav class="xph-dnav"><button data-a="goprofile">${ic('user')}<span>${esc(charDisp())} 的主页</span></button><button data-a="tab" data-t="dm">${tabIc('dm', false)}<span>私信</span></button><button data-a="gomedia">${ic('img')}<span>画廊</span></button><button data-a="settings">${ic('gear')}<span>设置和隐私</span></button></nav></aside>`;
+}
 
+function buildView() {
+    const d = D();
+    if (UI.sub === 'settings') return viewSettings();
+    if (UI.sub === 'presets') return viewPresets();
+    if (!d) return barHTML('') + `<div class="xph-scroll"><div class="xph-empty"><b>还没有打开角色</b><span>先在酒馆里打开一个角色聊天，小手机会变成 TA 的 X。</span></div></div>`;
+    if (UI.sub === 'wi') return viewWI(d);
+    if (UI.sub === 'tweet') return viewTweet(d) + navHTML();
+    if (UI.sub === 'profile') return viewProfile(d) + navHTML();
+    if (UI.sub === 'compose') return viewCompose();
+    if (UI.sub === 'edit') return viewEdit(d);
+    if (UI.tab === 'dm' && UI.sub === 'chat') { d.unread = 0; save(); return viewDMChat(d); }
+    return ({ home: viewHome, search: viewSearch, comm: viewComm, dm: viewDMList, notif: viewNotif }[UI.tab] || viewHome)(d) + navHTML();
+}
 function render() {
     if (!ROOT || !UI.open) { updFab(); return; }
     const scr = ROOT.querySelector('.xph-screen');
-    const d = D();
-    const keepScroll = scr.querySelector('.xph-scroll:not(.xph-chat)'); const st = keepScroll ? keepScroll.scrollTop : 0;
-    const prevKey = scr.dataset.v; const vkey = UI.tab + '|' + (UI.sub || '') + '|' + (UI.tw || '');
-    const dmVal = scr.querySelector('#xph-dmt')?.value, cmVal = scr.querySelector('#xph-cmt')?.value, ctVal = scr.querySelector('#xph-ct')?.value;
-    if (ctVal !== undefined) UI.draft.text = ctVal;
-    if (UI.sub === 'settings') { scr.innerHTML = viewSettings(); scr.dataset.v = vkey; return; }
-    if (!d) { scr.innerHTML = barHTML('') + `<div class="xph-scroll"><div class="xph-empty"><b>还没有打开角色</b><span>先在酒馆里打开一个角色聊天，小手机会变成 TA 的 X。</span></div></div>`; return; }
-    let h;
-    if (UI.sub === 'tweet') h = viewTweet(d) + navHTML();
-    else if (UI.sub === 'compose') h = viewCompose();
-    else if (UI.sub === 'edit') h = viewEdit(d);
-    else if (UI.tab === 'dm' && UI.sub === 'chat') { d.unread = 0; save(); h = viewDMChat(d); }
-    else h = ({ home: viewHome, profile: viewProfile, dm: viewDMList, notif: viewNotif }[UI.tab] || viewHome)(d) + navHTML();
-    scr.innerHTML = h; scr.dataset.v = vkey;
-    if (prevKey === vkey) { const ns = scr.querySelector('.xph-scroll:not(.xph-chat)'); if (ns) ns.scrollTop = st; }
-    const chat = scr.querySelector('#xph-chat'); if (chat) chat.scrollTop = chat.scrollHeight;
-    if (dmVal && scr.querySelector('#xph-dmt')) scr.querySelector('#xph-dmt').value = dmVal;
-    if (cmVal && scr.querySelector('#xph-cmt')) scr.querySelector('#xph-cmt').value = cmVal;
+    const vkey = UI.tab + '|' + (UI.sub || '') + '|' + (UI.tw || '') + '|' + (UI.full ? 'f' : 'm');
+    const same = scr.dataset.v === vkey;
+    const ct = scr.querySelector('#xph-ct'); if (ct) UI.draft.text = ct.value;
+    const act = document.activeElement; const focusIn = act && scr.contains(act) && (act.tagName === 'TEXTAREA' || (act.tagName === 'INPUT' && /^(text|search|password|url|number|)$/.test(act.type || '')));
+    const html = grip() + buildView() + sheetHTML() + drawerHTML();
+    const oldScroll = scr.querySelector('.xph-scroll'); const st = oldScroll ? oldScroll.scrollTop : 0;
+    const chatEl = scr.querySelector('#xph-chat'); const atBottom = !chatEl || chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight < 80;
+    if (same && focusIn) {
+        // 正在输入时只换掉没有焦点的部分，避免安卓键盘被收起
+        const tmp = document.createElement('div'); tmp.innerHTML = html;
+        const oldK = [...scr.children], newK = [...tmp.children];
+        const sig = el => el.tagName + '.' + el.className;
+        if (oldK.length === newK.length && oldK.every((el, i) => sig(el) === sig(newK[i]) || el.contains(act))) {
+            oldK.forEach((el, i) => { if (!el.contains(act)) el.replaceWith(newK[i]); });
+        } else { const v = act.value, id = act.id, ss = act.selectionStart; scr.innerHTML = html; const n = id && scr.querySelector('#' + id); if (n) { n.value = v; n.focus(); try { n.setSelectionRange(ss, ss); } catch (e) { /* */ } } }
+    } else {
+        const keep = {}; scr.querySelectorAll('textarea[id],input[id^="xph-q"]').forEach(t => { if (t.value) keep[t.id] = t.value; });
+        scr.innerHTML = html;
+        if (same) for (const id in keep) { const n = scr.querySelector('#' + id); if (n && !n.value) n.value = keep[id]; }
+    }
+    scr.dataset.v = vkey;
+    const ns = scr.querySelector('.xph-scroll');
+    const chat = scr.querySelector('#xph-chat');
+    if (chat) { if (!same || atBottom) chat.scrollTop = chat.scrollHeight; else chat.scrollTop = st; }
+    else if (same && ns && ns !== oldScroll) ns.scrollTop = st;
     updFab();
 }
 
@@ -509,46 +888,191 @@ function updFab() {
     const n = d ? d.unread + d.notifs.filter(x => !x.read).length : 0;
     const b = FAB.querySelector('.xph-badge'); b.textContent = n > 99 ? '99+' : n; b.hidden = !n || UI.open;
 }
-function openPhone(v) { UI.open = v; ROOT.classList.toggle('show', v); FAB.classList.toggle('hide', v); if (v) render(); else updFab(); }
+
+/* ---------------- 小窗 / 全屏 ---------------- */
+const isPhone = () => window.innerWidth <= 600;
+function defWin() {
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const w = isPhone() ? Math.round(Math.max(vw * 0.42, Math.min(250, vw * 0.7))) : 360;
+    const h = isPhone() ? Math.round(vh * 0.55) : Math.round(Math.min(620, vh * 0.78));
+    return { x: vw - w - 8, y: Math.round(vh * (isPhone() ? 0.1 : 0.12)), w, h };
+}
+function fitWin(persist = false) {
+    if (!FRAME) return;
+    const vv = window.visualViewport; const vw = window.innerWidth; const vTop = vv ? vv.offsetTop : 0; const vH = vv ? vv.height : window.innerHeight;
+    if (UI.full) {
+        FRAME.removeAttribute('style');
+        if (isPhone() && vv) { FRAME.style.top = vTop + 'px'; FRAME.style.height = vH + 'px'; FRAME.style.bottom = 'auto'; }
+        return;
+    }
+    const s = S(); const w0 = s.win || defWin();
+    const w = clamp(w0.w, 200, vw - 8), hMax = Math.max(220, vH - 8);
+    let h = clamp(w0.h, 240, hMax);
+    let x = clamp(w0.x, 4 - w * 0.5, vw - w * 0.5);
+    x = clamp(x, 0, vw - w);
+    let y = clamp(w0.y, vTop + 4, vTop + vH - h - 4);
+    if (y < vTop + 4) { y = vTop + 4; h = Math.min(h, vH - 8); }
+    Object.assign(FRAME.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px', right: 'auto', bottom: 'auto', transform: 'none' });
+    if (persist) { s.win = { x, y: y - vTop, w, h }; save(); }
+}
+function setMode(full) {
+    UI.full = full; S().full = full; save();
+    ROOT.classList.toggle('full', full); ROOT.classList.toggle('mini', !full);
+    fitWin(); render();
+}
+function openPhone(v) { UI.open = v; ROOT.classList.toggle('show', v); FAB.classList.toggle('hide', v); if (v) { setMode(!!S().full); } else { UI.sheet = null; UI.drawer = false; updFab(); } }
+function initWinDrag() {
+    let st = null;
+    ROOT.addEventListener('pointerdown', e => {
+        if (UI.full) return;
+        const g = e.target.closest('[data-drag]'), rz = e.target.closest('.xph-rz');
+        if ((!g && !rz) || e.target.closest('button')) return;
+        const r = FRAME.getBoundingClientRect();
+        st = { mode: rz ? rz.dataset.rz : 'move', x: e.clientX, y: e.clientY, l: r.left, t: r.top, w: r.width, h: r.height, id: e.pointerId };
+        try { (rz || g).setPointerCapture(e.pointerId); } catch (er) { /* */ }
+        FRAME.classList.add('dragging'); e.preventDefault();
+    });
+    ROOT.addEventListener('pointermove', e => {
+        if (!st || e.pointerId !== st.id) return;
+        const dx = e.clientX - st.x, dy = e.clientY - st.y; const s = S(); const vv = window.visualViewport; const vTop = vv ? vv.offsetTop : 0;
+        if (st.mode === 'move') s.win = { x: st.l + dx, y: st.t + dy - vTop, w: st.w, h: st.h };
+        else if (st.mode === 'r') s.win = { x: st.l, y: st.t - vTop, w: Math.max(200, st.w + dx), h: Math.max(240, st.h + dy) };
+        else s.win = { x: Math.min(st.l + dx, st.l + st.w - 200), y: st.t - vTop, w: Math.max(200, st.w - dx), h: Math.max(240, st.h + dy) };
+        fitWin();
+    });
+    const end = e => {
+        if (!st || (e && e.pointerId !== st.id)) return;
+        FRAME.classList.remove('dragging');
+        const s = S(); const vw = window.innerWidth; const vh = window.innerHeight; const w = s.win;
+        if (st.mode === 'move' && w) { // 吸边
+            if (w.x < 24) w.x = 6; if (vw - (w.x + w.w) < 24) w.x = vw - w.w - 6;
+            if (w.y < 24) w.y = 6; if (vh - (w.y + w.h) < 24) w.y = vh - w.h - 6;
+        }
+        st = null; fitWin(true);
+    };
+    ROOT.addEventListener('pointerup', end); ROOT.addEventListener('pointercancel', end);
+    const onVV = () => { if (UI.open) fitWin(); };
+    window.addEventListener('resize', onVV);
+    if (window.visualViewport) { window.visualViewport.addEventListener('resize', onVV); window.visualViewport.addEventListener('scroll', onVV); }
+}
+
+/* ---------------- 私信：长按 / 右键 / 右滑引用 ---------------- */
+let suppressClick = 0;
+function openMsgSheet(id) { UI.sheet = { type: 'msg', id }; try { navigator.vibrate && navigator.vibrate(12); } catch (e) { /* */ } render(); }
+function setQuote(id) { UI.quote = id; render(); const ta = ROOT.querySelector('#xph-dmt'); if (ta) ta.focus(); }
+function initMsgGestures() {
+    let g = null;
+    ROOT.addEventListener('pointerdown', e => {
+        const b = e.target.closest('.xph-msg[data-mid]'); if (!b || e.button === 2) return;
+        g = { id: b.dataset.mid, x: e.clientX, y: e.clientY, el: b, moved: false, swipe: false, timer: setTimeout(() => { if (g && !g.moved) { suppressClick = Date.now(); openMsgSheet(g.id); g = null; } }, 480) };
+    });
+    ROOT.addEventListener('pointermove', e => {
+        if (!g) return; const dx = e.clientX - g.x, dy = e.clientY - g.y;
+        if (Math.hypot(dx, dy) > 8) { g.moved = true; clearTimeout(g.timer); }
+        if (dx > 10 && Math.abs(dy) < 30) { g.swipe = true; g.el.style.transform = `translateX(${Math.min(dx, 80)}px)`; g.el.classList.toggle('q', dx > 56); }
+    });
+    const up = e => {
+        if (!g) return; clearTimeout(g.timer);
+        const dx = e.clientX - g.x; const el = g.el; el.style.transform = ''; el.classList.remove('q');
+        if (g.swipe && dx > 56) { suppressClick = Date.now(); setQuote(g.id); }
+        g = null;
+    };
+    ROOT.addEventListener('pointerup', up); ROOT.addEventListener('pointercancel', up);
+    ROOT.addEventListener('contextmenu', e => { const b = e.target.closest('.xph-msg[data-mid]'); if (!b) return; e.preventDefault(); openMsgSheet(b.dataset.mid); });
+}
+async function copyText(t) {
+    try { await navigator.clipboard.writeText(t); return true; } catch (e) {
+        const ta = document.createElement('textarea'); ta.value = t; ta.style.cssText = 'position:fixed;left:-9999px'; document.body.appendChild(ta); ta.select();
+        let ok = false; try { ok = document.execCommand('copy'); } catch (er) { /* */ } ta.remove(); return ok;
+    }
+}
+function sendDM(d, extra) {
+    const ta = ROOT.querySelector('#xph-dmt'); const v = ta ? ta.value.trim() : '';
+    if (!v && !extra) return;
+    const m = { id: uid(), from: 'me', ts: Date.now(), ...(extra || { text: v }) };
+    if (UI.quote) { const q = d.dm.find(x => x.id === UI.quote); if (q) m.q = { id: q.id, from: q.from, text: q.text || '', img: !!q.img }; UI.quote = null; }
+    if (!extra && ta) { ta.value = ''; ta.style.height = ''; }
+    d.dm.forEach(x => { delete x.err; });
+    d.dm.push(m); save(); render(); genDM();
+}
 
 async function onClick(e) {
+    if (Date.now() - suppressClick < 500 && e.target.closest('.xph-msg')) { e.stopPropagation(); e.preventDefault(); return; }
     const t = e.target.closest('[data-a]'); if (!t || !ROOT.contains(t)) return;
     const a = t.dataset.a; const d = D();
     e.stopPropagation();
+    const msg = UI.sheet && UI.sheet.type === 'msg' && d ? d.dm.find(x => x.id === UI.sheet.id) : null;
     switch (a) {
         case 'min': openPhone(false); break;
-        case 'tab': UI.tab = t.dataset.t; UI.sub = null; render(); break;
-        case 'back': UI.sub = UI.sub === 'settings' ? (UI.prevSub || null) : null; UI.prevSub = null; render(); break;
-        case 'settings': UI.prevSub = UI.sub; UI.sub = 'settings'; render(); break;
-        case 'meav': UI.prevSub = UI.sub; UI.sub = 'settings'; render(); break;
-        case 'goprofile': UI.tab = 'profile'; UI.sub = null; render(); break;
+        case 'expand': setMode(true); break;
+        case 'shrink': setMode(false); break;
+        case 'tab': UI.drawer = false; UI.tab = t.dataset.t; UI.sub = null; render(); break;
+        case 'back': UI.sub = UI.sub === 'settings' ? (UI.prevSub || null) : (UI.sub === 'presets' || UI.sub === 'wi') ? 'settings' : (UI.sub === 'profile' && UI.prevSub2) ? UI.prevSub2 : null; if (UI.sub !== 'settings') UI.prevSub = null; UI.prevSub2 = null; render(); break;
+        case 'settings': UI.drawer = false; if (UI.sub !== 'settings') UI.prevSub = UI.sub; UI.sub = 'settings'; render(); break;
+        case 'drawer': UI.drawer = true; render(); break;
+        case 'closedrawer': UI.drawer = false; render(); break;
+        case 'goprofile': UI.drawer = false; UI.prevSub2 = UI.sub === 'tweet' || UI.sub === 'chat' ? UI.sub : null; UI.sub = 'profile'; render(); break;
+        case 'gomedia': UI.drawer = false; UI.ptab = 'media'; UI.sub = 'profile'; render(); break;
         case 'ptab': UI.ptab = t.dataset.t; render(); break;
         case 'open': if (!t.dataset.id) break; UI.tw = t.dataset.id; UI.sub = 'tweet'; render(); break;
         case 'like': { const tw = d.tweets.find(x => x.id === t.dataset.id); if (tw) { tw.liked = !tw.liked; tw.likes += tw.liked ? 1 : -1; save(); render(); } break; }
         case 'view': showViewer(imgSrc(t.dataset.src)); break;
-        case 'gentweet': genTweet('用户点了「让他发一条」'); break;
+        case 'gentweet': genTweet('用户点了「让 TA 发一条」'); break;
         case 'dmchat': UI.tab = 'dm'; UI.sub = 'chat'; render(); break;
-        case 'dmsend': { const ta = ROOT.querySelector('#xph-dmt'); const v = ta.value.trim(); if (!v) break; d.dm.push({ id: uid(), from: 'me', text: v, ts: Date.now() }); ta.value = ''; save(); render(); genDM(); break; }
-        case 'dmimg': { const [f] = await pickFile(); if (!f) break; try { d.dm.push({ id: uid(), from: 'me', img: await shrink(f, 800), ts: Date.now() }); save(); render(); genDM(); } catch (err) { toast(err.message, 'error'); } break; }
-        case 'comment': { const ta = ROOT.querySelector('#xph-cmt'); const v = ta.value.trim(); if (!v) break; const tw = d.tweets.find(x => x.id === t.dataset.id); const cm = { id: uid(), who: { n: userName(), h: meHandle(), me: 'u' }, text: v, ts: Date.now(), likes: 0 }; tw.comments.push(cm); ta.value = ''; save(); render(); if (tw.by === 'c' || Math.random() < 0.7) genCharReply(tw, cm); break; }
+        case 'dmsend': sendDM(d); break;
+        case 'dmimg': { const [f] = await pickFile(); if (!f) break; try { sendDM(d, { img: await shrink(f, 800) }); } catch (err) { toast(err.message, 'warning'); } break; }
+        case 'gifs': UI.sheet = { type: 'gif' }; render(); break;
+        case 'emojis': UI.sheet = { type: 'emoji' }; render(); break;
+        case 'emo': { const ta = ROOT.querySelector('#xph-dmt'); if (ta) { ta.value += t.dataset.e; } UI.sheet = null; render(); const n = ROOT.querySelector('#xph-dmt'); if (n) n.focus(); break; }
+        case 'sendart': UI.sheet = null; sendDM(d, { img: 'art:' + t.dataset.n }); break;
+        case 'closesheet': UI.sheet = null; render(); break;
+        case 'unquote': UI.quote = null; render(); break;
+        case 'react': if (msg) { msg.react = msg.react === t.dataset.r ? '' : t.dataset.r; save(); } UI.sheet = null; render(); break;
+        case 'm_quote': UI.sheet = null; if (msg) setQuote(msg.id); else render(); break;
+        case 'm_copy': UI.sheet = null; render(); if (msg && msg.text) { const ok = await copyText(msg.text); toast(ok ? '已复制' : '复制失败', ok ? 'success' : 'warning'); } break;
+        case 'm_recall': if (msg && msg.from === 'me') { msg.recalled = true; delete msg.text; delete msg.img; delete msg.q; delete msg.react; save(); } UI.sheet = null; render(); break;
+        case 'm_del': if (msg) { d.dm.splice(d.dm.indexOf(msg), 1); if (UI.quote === msg.id) UI.quote = null; save(); } UI.sheet = null; render(); break;
+        case 'm_regen': {
+            UI.sheet = null; if (!msg || msg.from !== 'c' || busy.dm) { render(); break; }
+            const i = d.dm.indexOf(msg); let s0 = i, e0 = i;
+            while (s0 > 0 && d.dm[s0 - 1].from === 'c' && !d.dm[s0 - 1].recalled) s0--;
+            while (e0 < d.dm.length - 1 && d.dm[e0 + 1].from === 'c' && !d.dm[e0 + 1].recalled) e0++;
+            d.dm.splice(s0, e0 - s0 + 1); save(); render(); genDM(s0); break;
+        }
+        case 'retry': { const i = d.dm.findIndex(x => x.id === t.dataset.mid); if (i >= 0) { delete d.dm[i].err; genDM(i + 1); } break; }
+        case 'retryc': { const tw = d.tweets.find(x => x.id === t.dataset.tw); const cm = tw && tw.comments.find(c => c.id === t.dataset.cm); if (cm) queueCharReply(tw, cm); break; }
+        case 'retryt': { const tw = d.tweets.find(x => x.id === t.dataset.id); if (tw) genOnUserTweet(tw); break; }
+        case 'comment': {
+            const ta = ROOT.querySelector('#xph-cmt'); const v = ta.value.trim(); if (!v) break; const tw = d.tweets.find(x => x.id === t.dataset.id);
+            const cm = { id: uid(), who: { n: userName(), h: meHandle(), me: 'u' }, text: v, ts: Date.now(), likes: 0 }; tw.comments.push(cm); ta.value = ''; save();
+            if (tw.by === 'c' || Math.random() < 0.7) queueCharReply(tw, cm); else render(); break;
+        }
         case 'compose': UI.sub = 'compose'; render(); break;
         case 'pickart': UI.draft.text = ROOT.querySelector('#xph-ct').value; if (UI.draft.imgs.length < 4) UI.draft.imgs.push('art:' + t.dataset.n); render(); break;
         case 'rmimg': UI.draft.text = ROOT.querySelector('#xph-ct').value; UI.draft.imgs.splice(Number(t.dataset.i), 1); render(); break;
-        case 'upimg': { UI.draft.text = ROOT.querySelector('#xph-ct').value; const fs = await pickFile(true); for (const f of fs.slice(0, 4 - UI.draft.imgs.length)) { try { UI.draft.imgs.push(await shrink(f)); } catch (err) { toast(err.message, 'error'); } } render(); break; }
+        case 'upimg': { UI.draft.text = ROOT.querySelector('#xph-ct').value; const fs = await pickFile(true); for (const f of fs.slice(0, 4 - UI.draft.imgs.length)) { try { UI.draft.imgs.push(await shrink(f)); } catch (err) { toast(err.message, 'warning'); } } render(); break; }
         case 'post': {
             const txt = ROOT.querySelector('#xph-ct').value.trim(); if (!txt && !UI.draft.imgs.length) { toast('写点什么再发吧', 'warning'); break; }
             const tw = { id: uid(), by: 'u', text: txt, img: UI.draft.imgs[0] || '', ts: Date.now(), likes: 0, rts: 0, views: rnd(10, 200), liked: false, comments: [] };
             d.tweets.push(tw); UI.draft = { text: '', imgs: [] }; UI.sub = null; UI.tab = 'home'; save(); render(); genOnUserTweet(tw); break;
         }
         case 'editprof': UI.sub = 'edit'; render(); break;
-        case 'saveprof': d.name = ROOT.querySelector('#xph-en').value.trim(); d.handle = ROOT.querySelector('#xph-eh').value.replace(/[^\w]/g, ''); d.bio = ROOT.querySelector('#xph-eb').value.trim(); save(); UI.sub = null; render(); toast('资料已保存', 'success'); break;
+        case 'saveprof': d.name = ROOT.querySelector('#xph-en').value.trim(); d.handle = ROOT.querySelector('#xph-eh').value.replace(/[^\w]/g, ''); d.bio = ROOT.querySelector('#xph-eb').value.trim(); save(); UI.sub = 'profile'; render(); toast('资料已保存', 'success'); break;
         case 'upcav': { const [f] = await pickFile(); if (!f) break; const r = await cropper(f, 1, 320); if (r) { d.avatar = r; save(); render(); } break; }
         case 'upbanner': { const [f] = await pickFile(); if (!f) break; const r = await cropper(f, 3, 900); if (r) { d.banner = r; save(); render(); } break; }
         case 'resetav': d.avatar = ''; save(); render(); break;
         case 'resetbanner': d.banner = ''; save(); render(); break;
         case 'upmeav': { const [f] = await pickFile(); if (!f) break; const r = await cropper(f, 1, 320); if (r) { S().meAvatar = r; save(); render(); } break; }
         case 'resetmeav': S().meAvatar = ''; save(); render(); break;
-        case 'mode': S().api.mode = t.dataset.m; readSettingsForm(); render(); break;
+        case 'mode': readSettingsForm(); S().api.mode = t.dataset.m; render(); break;
+        case 'rlen': readSettingsForm(); S().replyLen = t.dataset.v; render(); break;
+        case 'gopresets': readSettingsForm(); UI.presetList = null; UI.sub = 'presets'; render(); break;
+        case 'gowi': readSettingsForm(); UI.wiNames = null; UI.sub = 'wi'; render(); break;
+        case 'wiopen': UI.wiOpen = UI.wiOpen === t.dataset.book ? null : t.dataset.book; render(); break;
+        case 'wiall': case 'winone': {
+            const n = t.dataset.book; const data = WIC[n]; if (!data || !d) break;
+            d.wi.books[n] = a === 'wiall' ? wiEntries(data).map(x => String(x.uid)) : []; save(); render(); break;
+        }
         case 'models': {
             readSettingsForm(); t.disabled = true; t.textContent = '获取中…';
             try {
@@ -556,38 +1080,39 @@ async function onClick(e) {
                 dl.innerHTML = list.map(m => `<option value="${esc(m)}">`).join('');
                 sel.innerHTML = '<option value="">从列表选择模型（' + list.length + '）</option>' + list.map(m => `<option>${esc(m)}</option>`).join(''); sel.hidden = false;
                 sel.onchange = () => { if (sel.value) ROOT.querySelector('#xph-model').value = sel.value; };
-                toast('获取到 ' + list.length + ' 个模型', 'success');
-            } catch (err) { toast(err.message, 'error'); }
+                ROOT.querySelector('#xph-tres').textContent = '获取到 ' + list.length + ' 个模型';
+            } catch (err) { ROOT.querySelector('#xph-tres').textContent = '✗ ' + err.message; }
             t.disabled = false; t.textContent = '获取'; break;
         }
         case 'test': {
             readSettingsForm(); const res = ROOT.querySelector('#xph-tres'); res.textContent = '测试中…';
-            try { const r = await llm('你是连接测试助手。', '请只回复：连接成功'); res.textContent = '✓ ' + r.slice(0, 30); } catch (err) { res.textContent = '✗ ' + err.message; toast(err.message, 'error'); }
+            try { const r = await llm('你是连接测试助手。', '请只回复：连接成功'); res.textContent = '✓ ' + r.slice(0, 30); } catch (err) { res.textContent = '✗ ' + shortErr(err) + '：' + String(err.message).slice(0, 80); }
             break;
         }
-        case 'savesettings': readSettingsForm(); save(); toast('设置已保存', 'success'); UI.sub = UI.prevSub || null; render(); break;
+        case 'savesettings': readSettingsForm(); save(); toast('设置已保存', 'success'); UI.sub = UI.prevSub || null; UI.prevSub = null; render(); break;
         case 'export': {
             const blob = new Blob([JSON.stringify({ app: 'x-phone', ver: 1, char: charName(), data: d }, null, 1)], { type: 'application/json' });
             const u = URL.createObjectURL(blob); const l = document.createElement('a'); l.href = u; l.download = 'x-phone-' + charName() + '.json'; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 3000); break;
         }
         case 'import': {
             const i = document.createElement('input'); i.type = 'file'; i.accept = '.json,application/json';
-            i.onchange = async () => { try { const j = JSON.parse(await i.files[0].text()); if (!j.data || !Array.isArray(j.data.tweets)) throw new Error(); S().chars[charKey()] = j.data; save(); render(); toast('导入成功', 'success'); } catch (err) { toast('导入失败：文件格式不对', 'error'); } };
+            i.onchange = async () => { try { const j = JSON.parse(await i.files[0].text()); if (!j.data || !Array.isArray(j.data.tweets)) throw new Error(); S().chars[charKey()] = j.data; save(); render(); toast('导入成功', 'success'); } catch (err) { toast('导入失败：文件格式不对', 'warning'); } };
             i.click(); break;
         }
-        case 'clear': if (confirm('确定清空「' + charName() + '」的推文、私信和通知吗？此操作不能撤销。')) { Object.assign(d, { tweets: [], dm: [], notifs: [], unread: 0, counter: 0 }); save(); render(); toast('已清空', 'success'); } break;
+        case 'clear': if (confirm('确定清空「' + charName() + '」的推文、私信和通知吗？此操作不能撤销。')) { Object.assign(d, { tweets: [], dm: [], notifs: [], unread: 0 }); save(); render(); toast('已清空', 'success'); } break;
     }
 }
 function readSettingsForm() {
     const s = S(), a = s.api, q = id => ROOT.querySelector('#' + id);
     if (!q('xph-auto')) return;
-    if (q('xph-url')) { a.url = q('xph-url').value.trim(); a.key = q('xph-key').value.trim(); a.model = q('xph-model').value.trim(); a.temp = Number(q('xph-temp').value); a.maxTokens = Number(q('xph-mt').value) || 700; }
-    s.auto = q('xph-auto').checked; s.prob = Number(q('xph-prob').value); s.cooldown = Math.max(0, Number(q('xph-cd').value) || 0); s.artist = q('xph-artist').checked;
+    if (q('xph-url')) { a.url = q('xph-url').value.trim(); a.key = q('xph-key').value.trim(); a.model = q('xph-model').value.trim(); a.temp = Number(q('xph-temp').value); a.maxTokens = Number(q('xph-mt').value) || 900; }
+    s.auto = q('xph-auto').checked; s.prob = Number(q('xph-prob').value); s.cooldownMin = Math.max(0, Number(q('xph-cd').value) || 0); s.artist = q('xph-artist').checked;
     s.meHandle = q('xph-mh').value.replace(/[^\w]/g, '');
+    s.extra = q('xph-extra').value; s.minInterval = Math.max(0, Number(q('xph-mi').value) || 0); s.offline = q('xph-off').checked; s.usePresets = q('xph-usep').checked;
 }
 function showViewer(src) {
     const v = document.createElement('div'); v.className = 'xph-viewer'; v.innerHTML = `<button class="xph-ib">${ic('x')}</button><img src="${esc(src)}" alt="">`;
-    v.addEventListener('click', () => v.remove()); ROOT.querySelector('.xph-screen').appendChild(v);
+    v.addEventListener('click', ev => { ev.stopPropagation(); v.remove(); }); ROOT.querySelector('.xph-screen').appendChild(v);
 }
 
 /* ---------------- 悬浮按钮 ---------------- */
@@ -595,9 +1120,8 @@ function buildFab() {
     FAB = document.createElement('div'); FAB.id = 'xph-fab-btn'; FAB.className = 'xph-float';
     FAB.innerHTML = `${XLOGO}<span class="xph-badge" hidden></span>`; FAB.title = '角色小手机 · X';
     document.body.appendChild(FAB);
-    const p = S().fab;
     const place = () => { const r = S().fab; if (!r) return; FAB.style.left = Math.min(window.innerWidth - 52, Math.max(4, r.x)) + 'px'; FAB.style.top = Math.min(window.innerHeight - 52, Math.max(4, r.y)) + 'px'; FAB.style.right = 'auto'; FAB.style.bottom = 'auto'; };
-    if (p) place();
+    if (S().fab) place();
     window.addEventListener('resize', place);
     let st = null, moved = false;
     FAB.addEventListener('pointerdown', e => { st = { x: e.clientX, y: e.clientY, l: FAB.getBoundingClientRect().left, t: FAB.getBoundingClientRect().top }; moved = false; FAB.setPointerCapture(e.pointerId); });
@@ -609,41 +1133,51 @@ function buildFab() {
     FAB.addEventListener('pointerup', () => { if (st && !moved) openPhone(true); else if (moved) save(); st = null; });
 }
 function buildRoot() {
-    ROOT = document.createElement('div'); ROOT.id = 'xph-root'; ROOT.className = 'xph';
-    ROOT.innerHTML = '<div class="xph-frame"><div class="xph-screen"></div></div>';
+    ROOT = document.createElement('div'); ROOT.id = 'xph-root'; ROOT.className = 'xph mini';
+    ROOT.innerHTML = '<div class="xph-frame"><div class="xph-screen"></div><i class="xph-rz l" data-rz="l"></i><i class="xph-rz" data-rz="r"></i></div>';
     document.body.appendChild(ROOT);
+    FRAME = ROOT.querySelector('.xph-frame');
     ROOT.addEventListener('click', onClick);
     ROOT.addEventListener('input', e => {
         const id = e.target.id;
         if (id === 'xph-temp') ROOT.querySelector('#xph-tv').textContent = e.target.value;
         if (id === 'xph-prob') ROOT.querySelector('#xph-pv').textContent = e.target.value + '%';
-        if (e.target.tagName === 'TEXTAREA' && id !== 'xph-ct' && id !== 'xph-eb') { e.target.style.height = 'auto'; e.target.style.height = Math.min(120, e.target.scrollHeight) + 'px'; }
+        if (id === 'xph-q') { UI.q = e.target.value; const d = D(); const r = ROOT.querySelector('#xph-sres'); if (d && r) r.innerHTML = searchResults(d, UI.q); }
+        if (e.target.classList.contains('xph-wsearch')) { const q = e.target.value.trim().toLowerCase(); e.target.closest('.xph-wbook').querySelectorAll('.xph-went').forEach(l => { l.hidden = !!q && !l.dataset.txt.includes(q); }); }
+        if (e.target.tagName === 'TEXTAREA' && id !== 'xph-ct' && id !== 'xph-eb' && id !== 'xph-extra') { e.target.style.height = 'auto'; e.target.style.height = Math.min(120, e.target.scrollHeight) + 'px'; }
+    });
+    ROOT.addEventListener('change', e => {
+        const el = e.target; const d = D(); if (!d && !el.dataset.pre) return;
+        if (el.dataset.pre !== undefined) { const s = S(); const n = el.dataset.pre; s.presets = s.presets.filter(x => x !== n); if (el.checked) s.presets.push(n); if (el.checked) s.usePresets = true; save(); }
+        else if (el.dataset.wbook !== undefined) { const n = el.dataset.wbook; if (el.checked) { d.wi.books[n] = d.wi.books[n] || []; UI.wiOpen = n; } else delete d.wi.books[n]; save(); render(); }
+        else if (el.dataset.uid !== undefined) { const n = el.dataset.book; const arr = d.wi.books[n] = d.wi.books[n] || []; const u = String(el.dataset.uid); const i = arr.indexOf(u); if (el.checked && i < 0) arr.push(u); if (!el.checked && i >= 0) arr.splice(i, 1); save(); const cnt = el.closest('.xph-wbook').querySelector('.xph-wh .xph-small'); if (cnt) cnt.textContent = arr.length + ' 条'; const bk = el.closest('.xph-wbook').querySelector('[data-wbook]'); if (bk) bk.checked = true; }
     });
     ROOT.addEventListener('keydown', e => {
         if (e.key === 'Enter' && !e.shiftKey && e.target.id === 'xph-dmt' && !e.isComposing && window.matchMedia('(pointer:fine)').matches) { e.preventDefault(); ROOT.querySelector('[data-a="dmsend"]').click(); }
         e.stopPropagation(); // 不让酒馆快捷键吃掉输入
     });
+    initWinDrag(); initMsgGestures();
 }
 function settingsPanel() {
     const host = document.querySelector('#extensions_settings2') || document.querySelector('#extensions_settings');
     if (!host || document.querySelector('#xph-ext-panel')) return;
     const el = document.createElement('div'); el.id = 'xph-ext-panel';
     el.innerHTML = `<div class="inline-drawer"><div class="inline-drawer-toggle inline-drawer-header"><b>角色小手机 · X</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div>
-        <div class="inline-drawer-content"><div class="flex-container"><div class="menu_button" id="xph-open-btn">打开小手机</div><div class="menu_button" id="xph-fab-reset">按钮位置复位</div></div>
-        <small>API、自动发推、画师模式等设置在小手机里的齿轮。</small></div></div>`;
+        <div class="inline-drawer-content"><div class="flex-container"><div class="menu_button" id="xph-open-btn">打开小手机</div><div class="menu_button" id="xph-fab-reset">按钮/小窗位置复位</div></div>
+        <small>API、预设、世界书、自动发推等设置在小手机里的齿轮。v${VER}</small></div></div>`;
     host.appendChild(el);
     el.querySelector('#xph-open-btn').addEventListener('click', () => openPhone(true));
-    el.querySelector('#xph-fab-reset').addEventListener('click', () => { S().fab = null; save(); FAB.removeAttribute('style'); });
+    el.querySelector('#xph-fab-reset').addEventListener('click', () => { S().fab = null; S().win = null; save(); FAB.removeAttribute('style'); if (UI.open) fitWin(); });
 }
 
 /* ---------------- 酒馆事件 ---------------- */
 function onAIMessage() {
     const s = S(); const d = D(); if (!d || !s.auto) return;
-    d.counter = (d.counter || 0) + 1;
-    if (d.counter < Math.max(1, s.cooldown)) { save(); return; }
-    if (Math.random() * 100 >= s.prob) { save(); return; }
-    d.counter = 0; save();
-    setTimeout(() => genTweet('酒馆剧情刚更新'), 1500);
+    if (qBusy() || busy.tweet || busy.dm || Date.now() < Q.cool) return; // 忙或刚被限流：这次跳过
+    if (d.lastTweet && Date.now() - d.lastTweet < (Number(s.cooldownMin) || 0) * 60000) return;
+    if (Math.random() * 100 >= s.prob) return;
+    d.lastTweet = Date.now(); save();
+    setTimeout(() => { if (!qBusy() && Date.now() >= Q.cool) genTweet('酒馆剧情刚更新', false); }, 4000);
 }
 
 function init() {
@@ -652,7 +1186,7 @@ function init() {
     try { settingsPanel(); } catch (e) { /* */ }
     const c = ctx(); const ev = c.eventSource, et = c.event_types || c.eventTypes || {};
     if (ev && et.MESSAGE_RECEIVED) ev.on(et.MESSAGE_RECEIVED, () => { try { onAIMessage(); } catch (e) { console.warn('[小手机]', e); } });
-    if (ev && et.CHAT_CHANGED) ev.on(et.CHAT_CHANGED, () => { UI.sub = null; render(); updFab(); });
-    window.XPhone = { open: () => openPhone(true), close: () => openPhone(false), tweet: () => genTweet('手动'), _ui: UI };
+    if (ev && et.CHAT_CHANGED) ev.on(et.CHAT_CHANGED, () => { UI.sub = null; UI.quote = null; UI.sheet = null; render(); updFab(); });
+    window.XPhone = { open: () => openPhone(true), close: () => openPhone(false), tweet: () => genTweet('手动'), _ui: UI, _q: Q, version: VER };
 }
 if (window.jQuery) jQuery(init); else if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
