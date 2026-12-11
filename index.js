@@ -2,7 +2,7 @@
 // 仿 X(推特) 的角色手机：时间线、搜索、社群、通知、私信；小窗；长按操作；请求队列与 429 处理；预设/世界书注入
 import './art.js';
 
-const VER = '1.1.3';
+const VER = '1.1.4';
 const MOD = 'x_phone';
 const ART = window.Art;
 
@@ -133,7 +133,7 @@ const COLORS = ['#8fa8ff', '#f4a6c0', '#86c59a', '#ffb347', '#c58cf0', '#6fb8c9'
 /* ---------------- 设置与存储 ---------------- */
 const DEF = {
     api: { mode: 'tavern', method: 'quiet', url: '', key: '', model: '', temp: 0.9, maxTokens: 900 },
-    auto: false, prob: 25, ctxTokens: 3000, retry429: false, cooldownMin: 10, minInterval: 8, backoff: 5000, offline: false, replyLen: 'mid', extra: '',
+    auto: false, prob: 25, ctxTokens: 3000, retry429: true, cooldownMin: 10, minInterval: 8, backoff: 5000, offline: false, replyLen: 'mid', extra: '',
     usePresets: false, presets: [], artist: false, meAvatar: '', meHandle: '', fab: null, win: null, full: false, chars: {},
 };
 function verLt(a, b) { const x = String(a || '0').split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); } return false; }
@@ -148,6 +148,7 @@ function S() {
             delete s.cooldown; s.auto = false; s.retry429 = false;
             if (s.api && typeof s.api === 'object') s.api.method = 'quiet';
         }
+        if (verLt(s.ver, '1.1.4')) s.retry429 = true;
         if (s.chars && typeof s.chars === 'object') for (const k in s.chars) { const d = s.chars[k]; if (!d) continue;
             (d.dm || []).forEach(m => { if (m && m.err && typeof m.err !== 'string') m.err = '生成失败'; });
             (d.tweets || []).forEach(t => { if (!t) return; if (t.pending) { t.pending = false; t.err = t.err || '上次没完成'; }
@@ -444,7 +445,7 @@ async function fetchModels() {
     if (!list.length) throw new Error('没有获取到模型列表');
     return list;
 }
-function clean(t) { return String(t || '').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/^[\s\S]*?<\/think>/i, '').trim(); }
+function clean(t) { return String(t || '').replace(/<(think|thinking|reasoning)>[\s\S]*?<\/\1>/gi, '').replace(/^[\s\S]*?<\/(think|thinking|reasoning)>/i, '').replace(/<\/?(think|thinking|reasoning)>/gi, '').trim(); }
 /* 我们后台生成时，酒馆自己会弹 toastr 错误；调用期间临时吞掉 error/warning，避免叠两个大弹窗 */
 async function quietly(fn) {
     const t = window.toastr; let saved = null;
@@ -528,7 +529,7 @@ async function pump() {
             } catch (e) {
                 Q.last = Date.now();
                 addLog({ t: t0, tag: it.tag || '?', method: LOGC.method, len, tok, ms: Date.now() - t0, ok: false, err: errText(e).slice(0, 300), wait });
-                if (is429(e)) { Q.cool = Date.now() + 120000; if (S().retry429 && n < 1) { await sleep(20000); continue; } }
+                if (is429(e)) { Q.cool = Date.now() + 120000; if (S().retry429 && n < 4) { await sleep([6000, 12000, 20000, 30000][n]); continue; } }
                 it.rej(e); break;
             }
         }
@@ -938,7 +939,7 @@ function viewSettings() {
         <div class="xph-tav" ${a.mode === 'custom' ? 'hidden' : ''}><label>调用方式<div class="xph-seg"><button class="${a.method !== 'raw' ? 'on' : ''}" data-a="method" data-v="quiet">和主聊天相同（推荐）</button><button class="${a.method === 'raw' ? 'on' : ''}" data-a="method" data-v="raw">精简提示（省额度）</button></div></label>
         <p class="xph-g xph-small">「和主聊天相同」走 generateQuietPrompt，带上酒馆的预设、角色卡和聊天记录；「精简提示」走 generateRaw，只发小手机自己拼的提示（受下方上限约束），更省 token。</p></div>
         <label>提示词上限（约 tokens，精简/自定义模式）<input id="xph-ctx" type="number" min="800" max="32000" step="100" value="${s.ctxTokens}"></label>
-        <label class="xph-sw"><span>遇到 429 时自动重试一次（默认关：额度用尽时重试只会更糟，点「重试」即可）</span><input type="checkbox" id="xph-r429" ${s.retry429 ? 'checked' : ''}></label>
+        <label class="xph-sw"><span>遇到 429（接口忙）时自动排队重试，最多 4 次</span><input type="checkbox" id="xph-r429" ${s.retry429 ? 'checked' : ''}></label>
         <div class="xph-rowb"><button class="xph-btn ol" data-a="test">测试连接</button><button class="xph-btn ol" data-a="godebug">调试日志</button></div>
         <pre class="xph-g xph-small xph-tres" id="xph-tres"></pre>
         <h4>回复</h4>
@@ -1381,6 +1382,8 @@ function onAIMessage() {
 
 /* 更新说明：每个版本只弹一次 */
 const CHANGELOG = [
+    '接口忙（429）时自动排队重试最多 4 次，不用一直手点重试',
+    '去掉回复里漏出来的 <Think> 思考标签',
     '初雪的画库扩充到 300 多张手绘小画（雪、猫、海藻球、咖啡、深夜办公、城市夜景、雨伞、月亮、电车、信、礼物、圣诞、美食、植物、自画像……），每张配字都不一样',
     '发过的画会记住（每个角色分开记），不会重复发；全部发完一轮才重新开始',
     '有的推文不配图，配图也可能是随手挑的一张',
