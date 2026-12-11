@@ -101,3 +101,25 @@ img.zk-av{cursor:pointer}
 .zk-wn .sheet .cancel{background:#0f1419;color:#fff;border-color:#0f1419}
 .zk-t.out{padding-right:32px}
 .zk-who img{width:22px;height:22px}.zk-who b{line-height:16px;margin-top:1px}.zk-who .zk-mood{line-height:12px}
+
+/* v4: real X DM header + equal avatars */
+.zk-hd{height:53px;padding:env(safe-area-inset-top) 12px 0 4px;gap:8px;border-bottom:.5px solid #cfd9de;background:rgba(255,255,255,.85);position:sticky;top:0;z-index:2}
+.zk-hd>.ib{width:40px;height:40px;flex:none}
+.zk-who{flex:1;flex-direction:row;align-items:center;justify-content:flex-start;gap:10px;min-width:0}
+.zk-who img{width:32px;height:32px;border-radius:50%;object-fit:cover;flex:none}
+.zk-nm{display:flex;flex-direction:column;min-width:0;align-items:flex-start}
+.zk-who b{font-size:16px;line-height:20px;margin:0;font-weight:700;color:#0f1419;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.zk-who .zk-mood{font-size:13px;line-height:16px;color:#536471;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.zk-av,.zk-m .zk-me{width:40px;height:40px;border-radius:50%;object-fit:cover;flex:none}
+.zk-m{gap:8px}
+.zk-b{border-radius:16px;padding:10px 14px}
+.zk-m.in.end .zk-b{border-bottom-left-radius:4px}
+.zk-m.out.end .zk-b{border-bottom-right-radius:4px}
+.zk-b.zk-typ{padding:0 16px}
+.zk-b{max-width:min(calc(100% - 96px),420px)}
+.zk-t{font-size:13px;margin:4px 0 14px}
+.zk-t.in{padding-left:48px}
+.zk-t.out{padding-right:48px}
+.zk-in{padding:8px 12px calc(8px + env(safe-area-inset-bottom));gap:4px;align-items:center}
+.zk-in .ib{margin-bottom:0}
+.zk-field{border-radius:16px;min-height:40px}
