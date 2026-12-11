@@ -2,7 +2,7 @@
 // 仿 X(推特) 的角色手机：时间线、搜索、社群、通知、私信；小窗；长按操作；请求队列与 429 处理；预设/世界书注入
 import './art.js';
 
-const VER = '1.1.6';
+const VER = '1.1.7';
 const MOD = 'x_phone';
 const ART = window.Art;
 
@@ -467,7 +467,20 @@ async function fetchModels() {
     if (!list.length) throw new Error('没有获取到模型列表');
     return list;
 }
-function clean(t) { return String(t || '').replace(/<(think|thinking|reasoning)>[\s\S]*?<\/\1>/gi, '').replace(/^[\s\S]*?<\/(think|thinking|reasoning)>/i, '').replace(/<\/?(think|thinking|reasoning)>/gi, '').trim(); }
+/* 去掉模型漏出来的函数调用外壳，例如 call:default_api:submit_story_output{response:……} 或 default_api.xxx(response="……") */
+function unwrapCall(t) {
+    t = t.replace(/<ctrl\d+>|<\/?(start|end)_function_(call|response)>|<\/?tool_(call|code)>/gi, '');
+    let m = t.match(/^\s*(?:```\w*\s*)?(?:print\()?\s*(?:call\s*:\s*)?(?:default_api|functions?|tools?)\s*[:.]\s*[\w-]+\s*([({])\s*/i);
+    if (!m) m = t.match(/^\s*call\s*:\s*[\w.:-]+\s*([({])\s*/i);
+    if (!m) return t;
+    let b = t.slice(m[0].length);
+    const close = m[1] === '(' ? ')' : '}';
+    b = b.replace(new RegExp('\\s*\\' + close + '\\s*\\)?\\s*(?:```)?\\s*$'), '');
+    b = b.replace(/^["']?(?:response|text|content|output|reply|message|story)["']?\s*[:=]\s*/i, '');
+    b = b.replace(/^["“'](.*)["”']$/s, '$1').replace(/\\n/g, '\n').replace(/\\"/g, '"');
+    return b.trim();
+}
+function clean(t) { return unwrapCall(String(t || '').replace(/<(think|thinking|reasoning)>[\s\S]*?<\/\1>/gi, '').replace(/^[\s\S]*?<\/(think|thinking|reasoning)>/i, '').replace(/<\/?(think|thinking|reasoning)>/gi, '').trim()).trim(); }
 /* 我们后台生成时，酒馆自己会弹 toastr 错误；调用期间临时吞掉 error/warning，避免叠两个大弹窗 */
 async function quietly(fn) {
     const t = window.toastr; let saved = null;
@@ -1484,6 +1497,7 @@ function onAIMessage() {
 
 /* 更新说明：每个版本只弹一次 */
 const CHANGELOG = [
+    '修复回复里漏出 call:default_api:…{response:…} 这类乱码格式',
     '设置里可以自己选：流式 / 非流式、温度（可跟随酒馆预设，也可以手动拖）、最大回复长度',
     '改用和主聊天一样的流式连接，修复一直 429',
     '接口忙（429）时自动排队重试最多 4 次，不用一直手点重试',
