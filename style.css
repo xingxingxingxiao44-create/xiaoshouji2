@@ -310,3 +310,11 @@
 #xph-root .xph-errd{align-self:inherit;font-size:11px;color:#1d9bf0;padding:2px 0;background:none;border:0}
 #xph-root .xph-errraw,#xph-root .xph-log,#xph-root .xph-tres{white-space:pre-wrap;word-break:break-all;user-select:text;-webkit-user-select:text;font:11px/15px ui-monospace,Menlo,monospace;margin:4px 0}
 #xph-root .xph-errraw,#xph-root .xph-log{background:rgba(127,127,127,.12);border-radius:8px;padding:8px;color:inherit;max-width:100%}
+/* 更新说明弹窗（白银主题） */
+#xph-cl{position:fixed;inset:0;z-index:10050;background:rgba(15,20,25,.28);display:flex;align-items:center;justify-content:center;padding:18px;-webkit-tap-highlight-color:transparent}
+#xph-cl .xph-cl-box{width:min(380px,100%);max-height:80vh;overflow:auto;background:linear-gradient(160deg,#ffffff,#eef1f4);border:1px solid #d3d9df;border-radius:20px;box-shadow:0 14px 40px rgba(15,20,25,.25),inset 0 1px 0 #fff;padding:18px 18px 14px;color:#0f1419;font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+#xph-cl .xph-cl-h{display:flex;align-items:center;gap:8px;font-size:15px;margin-bottom:8px}
+#xph-cl .xph-cl-h .xlogo{width:18px;height:18px;flex:none}
+#xph-cl ul{margin:0;padding-left:18px;color:#3c4650}
+#xph-cl li{margin:6px 0}
+#xph-cl .xph-cl-ok{display:block;width:100%;margin-top:12px;padding:10px;border:1px solid #cfd6dc;border-radius:999px;background:linear-gradient(145deg,#ffffff,#e6e9ec);color:#0f1419;font:600 14px -apple-system,sans-serif;cursor:pointer}

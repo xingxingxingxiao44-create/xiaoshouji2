@@ -2,7 +2,7 @@
 // 仿 X(推特) 的角色手机：时间线、搜索、社群、通知、私信；小窗；长按操作；请求队列与 429 处理；预设/世界书注入
 import './art.js';
 
-const VER = '1.1.2';
+const VER = '1.1.3';
 const MOD = 'x_phone';
 const ART = window.Art;
 
@@ -78,7 +78,40 @@ const ART_TAGS = {
     pc: '电脑/打游戏', hair: '护发', sea: '海边/看海', guitar: '吉他/摇滚', snowman: '雪人',
     p_cat: '照片风:橘猫', p_score: '照片风:乐谱', p_stage: '照片风:演出舞台', p_marimo: '照片风:海藻球瓶', p_tiramisu: '照片风:提拉米苏', p_horse: '照片风:马场',
 };
-const ART_LIST = (ART && ART.all) ? ART.all.filter(n => ART_TAGS[n]) : [];
+const artMeta = n => (ART && ART.meta && ART.meta(n)) || null;
+const artTag = n => ART_TAGS[n] || (artMeta(n) ? artMeta(n).tag : '');
+const ART_LIST = (ART && ART.all) ? ART.all.filter(n => artTag(n)) : [];
+/* 角色自己的画（不含照片风/头像/头图），用来随机发图、不重复轮换 */
+const CHAR_ART = ART_LIST.filter(n => !/^p_/.test(n) && n !== 'banner' && n !== 'cat_avatar');
+const PICK_ART = CHAR_ART.filter(n => !/_\d$/.test(n));
+const artBase = n => (artMeta(n) ? artMeta(n).base : n);
+const artKw = n => { const m = artMeta(n); return m ? m.tag + ' ' + m.kw : (ART_TAGS[n] || ''); };
+const ART_THEMES = '雪/猫/海藻球/咖啡/办公/加班/城市/夜/雨/伞/月亮/星星/电车/信/礼物/圣诞/食物/甜品/水果/茶/植物/花/自画像/音乐/钢琴/马/兔子/熊/鸟/鱼/海/家/睡/书/画画/晴/云/彩虹';
+/* 选一张没发过的画：主题匹配优先，否则随机；全部发过一轮才重置 */
+function pickArt(d, theme) {
+    if (!CHAR_ART.length) return '';
+    if (!Array.isArray(d.artUsed)) d.artUsed = [];
+    let used = new Set(d.artUsed);
+    let free = CHAR_ART.filter(n => !used.has(n));
+    if (!free.length) { d.artUsed = []; used = new Set(); free = CHAR_ART.slice(); }
+    const recent = new Set(d.artUsed.slice(-15).map(artBase));
+    let pool = free.filter(n => !recent.has(artBase(n))); if (!pool.length) pool = free;
+    theme = String(theme || '').replace(/^art:/, '').replace(/^\[?画[:：]?/, '').replace(/\]$/, '').trim();
+    let cand = [];
+    if (theme) {
+        if (ART_LIST.includes(theme)) { cand = pool.filter(n => artBase(n) === artBase(theme)); if (!cand.length) theme = artKw(theme); }
+        if (!cand.length) {
+            const words = theme.split(/[\s\/,，、;；|]+/).filter(Boolean);
+            let best = 0;
+            pool.forEach(n => { const kw = artKw(n).split(/[\s\/（）()]+/).filter(Boolean); let sc = 0;
+                words.forEach(w => kw.forEach(k => { if (k === w) sc += 3; else if (w.includes(k) || k.includes(w)) sc += 1; }));
+                if (sc > best) { best = sc; cand = [n]; } else if (sc && sc === best) cand.push(n); });
+        }
+    }
+    const n = pick(cand.length ? cand : pool);
+    d.artUsed.push(n);
+    return n;
+}
 const artUrl = n => (ART && ART.has(n)) ? ART.url(n) : '';
 const imgSrc = v => !v ? '' : v.startsWith('art:') ? artUrl(v.slice(4)) : v;
 
@@ -103,15 +136,18 @@ const DEF = {
     auto: false, prob: 25, ctxTokens: 3000, retry429: false, cooldownMin: 10, minInterval: 8, backoff: 5000, offline: false, replyLen: 'mid', extra: '',
     usePresets: false, presets: [], artist: false, meAvatar: '', meHandle: '', fab: null, win: null, full: false, chars: {},
 };
+function verLt(a, b) { const x = String(a || '0').split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); } return false; }
 function S() {
     const all = ctx().extensionSettings;
     if (!all[MOD] || typeof all[MOD] !== 'object') all[MOD] = {};
     const s = all[MOD];
     if (s.ver !== VER) { // 升级：1.1.1 起自动发推默认关闭，减少请求；清理旧版卡住的状态
-        if (s.prob === undefined || s.prob > 25) s.prob = 25;
-        if (s.cooldownMin === undefined || s.cooldownMin < 10) s.cooldownMin = 10;
-        delete s.cooldown; s.auto = false; s.retry429 = false;
-        if (s.api && typeof s.api === 'object') s.api.method = 'quiet';
+        if (verLt(s.ver, '1.1.2')) {
+            if (s.prob === undefined || s.prob > 25) s.prob = 25;
+            if (s.cooldownMin === undefined || s.cooldownMin < 10) s.cooldownMin = 10;
+            delete s.cooldown; s.auto = false; s.retry429 = false;
+            if (s.api && typeof s.api === 'object') s.api.method = 'quiet';
+        }
         if (s.chars && typeof s.chars === 'object') for (const k in s.chars) { const d = s.chars[k]; if (!d) continue;
             (d.dm || []).forEach(m => { if (m && m.err && typeof m.err !== 'string') m.err = '生成失败'; });
             (d.tweets || []).forEach(t => { if (!t) return; if (t.pending) { t.pending = false; t.err = t.err || '上次没完成'; }
@@ -292,7 +328,42 @@ function dmLine(m, d) {
 }
 function dmHistory(list, n = 24) { return list.slice(-n).map(m => dmLine(m)).filter(Boolean).join('\n') || '（还没有私信）'; }
 const LEN = { short: '1~2 句，简短但有内容', mid: '1~4 句自然的话', long: '3~6 句，可以展开说' };
-const artHint = () => ART_LIST.map(n => n + '=' + ART_TAGS[n]).join('；');
+const artHint = () => ART_THEMES;
+/* ---- 不重复：角色自己说过的话 ---- */
+function ownLines(d, n = 40) {
+    if (!d) return [];
+    const a = [];
+    (d.dm || []).forEach(m => { if (m && m.from === 'c' && m.text && !m.recalled) a.push([m.ts || 0, m.text]); });
+    (d.tweets || []).forEach(t => { if (!t) return; if (t.by === 'c' && t.text) a.push([t.ts || 0, t.text]); (t.comments || []).forEach(c => { if (c && c.who && c.who.me === 'c' && c.text) a.push([c.ts || 0, c.text]); }); });
+    return a.sort((x, y) => x[0] - y[0]).slice(-n).map(x => String(x[1]));
+}
+function bigr(t) { const s = new Set(); if (t.length < 2) { if (t) s.add(t); return s; } for (let i = 0; i < t.length - 1; i++) s.add(t.slice(i, i + 2)); return s; }
+function simT(a, b) { const A = bigr(a), B = bigr(b); if (!A.size || !B.size) return 0; let n = 0; A.forEach(x => { if (B.has(x)) n++; }); return n / (A.size + B.size - n); }
+function isRep(t, hist) {
+    const k = normT(t); if (k.length < 4) return false; // 「嗯」「好」这类短句允许
+    return hist.some(h => { const hk = normT(h); if (hk.length < 4) return false; if (hk === k) return true;
+        if ((k.length >= 5 && hk.includes(k)) || (hk.length >= 5 && k.includes(hk))) return true; return simT(k, hk) > 0.6; });
+}
+/* ---- 去人机感：出戏词过滤 ---- */
+const AI_RE = /(\bA\.?I\b|ＡＩ|人工智能|语言模型|大模型|\bLLM\b|(AI|智能|语音|虚拟|聊天)助手|我是.{0,6}助手|作为.{0,6}助手|作为一(个|名)|我无法|我不能(提供|回答|协助|帮)|抱歉[，,\s]*我(不能|无法)|prompt|提示词|\bOOC\b|系统提示|系统设定|角色扮演|扮演|人设|设定上|虚拟角色|聊天机器人|机器人程序|ChatGPT|\bGPT|Claude|Gemini|有什么(我)?(可以|能)帮(你|您)|需要(我的)?帮助|乐意(为你|帮)|希望(这|以上)对你有(所)?帮助|作为你的)/i;
+const REFUSE_RE = /^[\s，,。]*(抱歉|对不起|很抱歉|不好意思)?[，,。\s]*(我)?(无法|不能)(继续|完成|提供|生成|回应|满足|参与)|I('| a)m sorry|I can(no|')t|as an AI/i;
+const aiBad = t => AI_RE.test(String(t || ''));
+const deMd = t => String(t || '').replace(/\*\*|__|`+/g, '').replace(/^\s*#+\s*/gm, '').replace(/^\s*[-*•·]\s+/gm, '').replace(/^\s*\d+[.、)]\s+/gm, '').trim();
+/* 检查一批台词：去 markdown、丢出戏句和重复句；bad=需要重写一次 */
+function checkLines(lines, hist) {
+    const kept = []; let rep = 0, ai = 0;
+    const refusal = REFUSE_RE.test(lines.join(' '));
+    for (const l0 of lines) {
+        if (/^\[画[:：]/.test(l0)) { kept.push(l0); continue; }
+        const l = deMd(l0); if (!l) continue;
+        if (aiBad(l)) { ai++; continue; }
+        if (isRep(l, hist) || isRep(l, kept)) { rep++; continue; }
+        kept.push(l);
+    }
+    const words = kept.filter(x => !/^\[画/.test(x));
+    return { kept, rep, ai, bad: refusal || !words.length || (rep > 0 && rep * 2 >= lines.length) };
+}
+const REDO = (why) => `\n【重写】你上一版${why}。这次必须换成完全不同的内容和说法，自然接话，像真人在打字，不要出戏。`;
 /* token 估算：中日韩字符≈1 token，其余≈4 字符 1 token */
 function estTok(t) { t = String(t || ''); const cjk = (t.match(/[\u3000-\u9fff\uac00-\ud7af\uff00-\uffef]/g) || []).length; return cjk + Math.ceil((t.length - cjk) / 4); }
 function capTok(t, n) { t = String(t || ''); if (n <= 0) return ''; if (estTok(t) <= n) return t; let lo = 0, hi = t.length; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (estTok(t.slice(0, m)) <= n) lo = m; else hi = m - 1; } return t.slice(0, lo) + '…'; }
@@ -300,17 +371,17 @@ function capTail(t, n) { t = String(t || ''); if (estTok(t) <= n) return t; cons
 const ctxBudget = () => Math.max(800, Math.min(32000, Number(S().ctxTokens) || 3000));
 const quietMode = () => S().api.mode !== 'custom' && S().api.method !== 'raw';
 async function baseSys(scene, task, scan = '') {
-    const s = S(); const B = ctxBudget();
+    const s = S(); const B = ctxBudget(); const said = ownLines(D(), 40);
     let head;
     if (quietMode()) {
         // generateQuietPrompt 走和主聊天完全相同的流程：酒馆自己会带上角色卡、世界书、预设和聊天记录，这里不重复塞
-        head = `【小手机任务：${task}】你在扮演「${charName()}」。${scene}\n（角色设定、世界书和剧情见上文，不要续写酒馆正文。）\n`;
+        head = `【小手机任务：${task}】你就是「${charName()}」本人。${scene}\n（角色设定、世界书和剧情见上文，不要续写酒馆正文。）\n`;
     } else {
         const persona = personaText();
         const wi = await wiBlock(recentChat(10) + '\n' + scan);
         const pre = await presetBlock();
         head = (pre.sys ? capTok(pre.sys, Math.round(B * 0.12)) + '\n\n' : '') +
-            `【任务】${task}\n你在扮演「${charName()}」。${scene}\n` +
+            `【任务】${task}\n你就是「${charName()}」本人。${scene}\n` +
             `【角色卡】\n${capTok(cardText(), Math.round(B * 0.35))}\n` +
             `【用户】${userName()}${persona ? '\n' + capTok(persona, Math.round(B * 0.06)) : '（和你在故事里相处的人）'}\n` +
             (wi ? `【世界书】\n${capTok(wi, Math.round(B * 0.15))}\n` : '') +
@@ -318,7 +389,9 @@ async function baseSys(scene, task, scan = '') {
         s._pre = pre.prefill;
     }
     const sys = head +
-        `【要求】始终完全保持${charName()}的人设、口吻、关系和记忆，像真人在手机上打字；具体回应对方刚说的内容（抓住其中的细节、情绪或调侃来接话），不要敷衍、不要只回一两个字、不要套话；不要旁白和动作描写；回复长度：${LEN[s.replyLen] || LEN.mid}。` +
+        `【要求】始终保持${charName()}的口吻、关系和记忆，像真人在手机上打字；具体回应对方刚说的内容（抓住其中的细节、情绪或调侃来接话），不要敷衍、不要套话；不要旁白和动作描写；回复长度：${LEN[s.replyLen] || LEN.mid}，每次长短随心情变化。` +
+        `\n【真实感】你在过自己真实的生活，拿着自己的手机。绝对不要提到 AI、模型、助手、提示词、系统、设定、角色扮演这类词，不要说「作为……」，不要客服腔，不要主动提出帮忙，不要列表和 markdown 符号。口语、短句，可以有情绪、语气词，偶尔打错字也没关系，可以拆成几条短消息。` +
+        (said.length ? `\n【你已经说过的话——绝不重复，同样的意思也要换新说法、聊新内容】\n${capTail(said.map(x => '· ' + x.replace(/\n/g, ' ').slice(0, 60)).join('\n'), Math.round(B * 0.1))}` : '') +
         (s.extra ? `\n【额外提示】${macro(s.extra)}` : '');
     const prefill = quietMode() ? '' : (s._pre || ''); delete s._pre;
     return { sys, prefill };
@@ -353,7 +426,7 @@ function shortErr(e) {
     if (/5\d\d|overload/i.test(m)) return 'API 服务器出错了';
     if (/网络|network|fetch|cors/i.test(m)) return '网络连接失败';
     if (/没有返回|empty/i.test(m)) return 'API 没有返回内容';
-    if (/Base URL|模型名|不支持|正在生成/.test(m)) return m.slice(0, 30);
+    if (/Base URL|模型名|不支持|正在生成|重复/.test(m)) return m.slice(0, 30);
     return '生成失败';
 }
 async function customFetch(path, opt) {
@@ -476,9 +549,10 @@ function fanFrom(c) {
 }
 /* 评论去重：同文、同人重复都丢掉 */
 function dedupeComments(list, existing = []) {
-    const seenT = new Set(existing.map(c => normT(c.text))); const seenH = new Set();
-    return list.filter(c => { const k = normT(c.text); if (!k || seenT.has(k) || seenH.has(c.who.h)) return false; seenT.add(k); seenH.add(c.who.h); return true; });
+    const seen = existing.map(c => String(c.text || '')); const seenT = new Set(seen.map(normT)); const seenH = new Set();
+    return list.filter(c => { c.text = deMd(c.text); const k = normT(c.text); if (!k || aiBad(c.text) || seenT.has(k) || seenH.has(c.who.h) || isRep(c.text, seen)) return false; seenT.add(k); seen.push(c.text); seenH.add(c.who.h); return true; });
 }
+const allComments = d => [].concat(...(d.tweets || []).map(t => t.comments || []));
 function fbComments(k, existing = []) {
     const pool = FANS.slice().sort(() => Math.random() - 0.5); const out = [];
     for (const f of pool) { const opts = FAN_FB[f[3]].filter(x => !out.concat(existing).some(c => c.text === x)); if (!opts.length) continue; out.push({ id: uid(), who: { n: f[0], h: f[1], c: f[2], t: f[3] }, text: pick(opts), ts: Date.now(), likes: rnd(0, 40) }); if (out.length >= k) break; }
@@ -501,10 +575,21 @@ async function genDM(at) {
         const lastMe = hist.filter(m => m.from === 'me' && !m.recalled).slice(-3).map(m => m.text || '').join(' ');
         const { sys, prefill } = await baseSys(`现在你们在 X（推特）上私信聊天，你拿着手机回复${userName()}。`, '私信回复',
             lastMe + '\n' + (artistOn() ? '' : ''));
-        const rule = `\n【私信格式】口语短句，一条消息一行，可以发 1~4 条；不要加名字前缀和引号；不要写动作、旁白、括号心理活动。` +
-            (artistOn() ? `想给对方发一张自己的画时，单独一行写 [画:id]，id 只能从这里选：${artHint()}。` : '');
-        const raw = await llm(sys + rule, `【私信记录】\n${dmHistory(hist)}\n\n请以${charName()}的身份，针对${userName()}最新的私信认真回复（只输出消息内容）：`, prefill, '私信');
-        lines = raw.split(/\n+/).map(x => x.replace(new RegExp('^\\s*(' + charName().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')\\s*[:：]\\s*'), '').replace(/^["“「]|["”」]$/g, '').trim()).filter(Boolean).slice(0, 5);
+        const rule = `\n【私信格式】口语短句，一条消息一行，这次大概发 ${pick(['1', '1~2', '2~3', '2~4', '3~4'])} 条；不要加名字前缀和引号；不要写动作、旁白、括号心理活动。` +
+            (artistOn() ? `偶尔想给对方发一张自己的画时，单独一行写 [画:主题]，主题如：${artHint()}。` : '');
+        const said = ownLines(d, 40);
+        const ask = async (extra) => {
+            const raw = await llm(sys + rule + extra, `【私信记录】\n${dmHistory(hist)}\n\n请以${charName()}的身份，针对${userName()}最新的私信认真回复（只输出消息内容）：`, prefill, extra ? '私信(重写)' : '私信');
+            return raw.split(/\n+/).map(x => x.replace(new RegExp('^\\s*(' + charName().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')\\s*[:：]\\s*'), '').replace(/^["“「]|["”」]$/g, '').trim()).filter(Boolean).slice(0, 5);
+        };
+        const l1 = await ask('');
+        let c1 = checkLines(l1, said);
+        if (c1.bad) { // 重复/出戏：只重写一次
+            const c2 = checkLines(await ask(REDO(c1.rep ? '和以前说过的话重复了' : '出戏了，像机器在说话')), said);
+            if (!c2.bad || c2.kept.length) c1 = c2;
+            if (!c1.kept.length) throw new Error('回复和之前说过的重复了，点这里重试');
+        }
+        lines = c1.kept;
         if (!lines.length) throw new Error('API 没有返回内容');
     } catch (e) {
         if (S().offline && isCX()) { lines = pick(CX_FB.dm).slice(); off = true; }
@@ -516,9 +601,9 @@ async function genDM(at) {
             const l = lines[i];
             const want = typingDelay(l); const waited = i === 0 ? Date.now() - t0 : 0;
             await sleep(i === 0 ? Math.max(want - waited, 600) : Math.max(900, want * 0.7));
-            const m = l.match(/^\[画[:：]\s*([\w]+)\s*\]$/);
+            const m = l.match(/^\[画[:：]\s*([^\]]+?)\s*\]$/);
             let msg;
-            if (m) { const n = fixArt(m[1]); if (!n) continue; msg = { id: uid(), from: 'c', img: 'art:' + n, ts: Date.now() }; }
+            if (m) { const n = artistOn() ? pickArt(d, m[1]) : ''; if (!n) continue; msg = { id: uid(), from: 'c', img: 'art:' + n, ts: Date.now() }; }
             else { const tx = l.replace(/\[画[:：][^\]]*\]/g, '').trim(); if (!tx) continue; msg = { id: uid(), from: 'c', text: tx, ts: Date.now() }; }
             if (off) msg.off = true;
             d.dm.splice(p++, 0, msg);
@@ -533,22 +618,32 @@ async function genTweet(trigger = '手动', manual = true) {
     try {
         let j = null, off = false;
         try {
-            const recent = d.tweets.filter(t => t.by === 'c').slice(-4).map(t => t.text);
+            const recent = d.tweets.filter(t => t.by === 'c').slice(-6).map(t => t.text);
+            const said = ownLines(d, 40);
             const { sys, prefill } = await baseSys(`你在用自己的 X（推特）账号 @${charHandle()} 发推。`, '发推');
             const rule = `\n【发推】写一条符合人设口吻的推文，自然地反映最近剧情里的心情或小事（像真人随手发，不复述剧情，不暴露隐私细节），不超过100字。` +
                 `同时写 4~5 条网友评论：粉丝、黑粉、路人都有；每条都要紧扣这条推文和配图的具体内容，各不相同、口吻各异、像真实网友，禁止「今天也来打卡」「好可爱」这类空泛套话，也不要重复${recent.length ? '之前推文里' : ''}出现过的评论；每个网友名字和 handle 都不同。` +
-                (artistOn() ? `你是会在 X 上发自己画的小画师，可以给推文配一张画，art 从以下 id 选择最贴合的一个（不配图就留空）：${artHint()}。` : 'art 字段留空。') +
-                `\n只输出 JSON：{"text":"推文","art":"id或空","comments":[{"name":"网名","handle":"英文id","type":"fan/hater/neutral","text":"评论"}]}`;
-            const raw = await llm(sys + rule, `触发：${trigger}。你最近发过：${recent.join(' / ') || '无'}（不要重复）\n请输出 JSON：`, prefill, '发推');
-            j = parseJSON(raw);
-            if (!j || !j.text) j = { text: raw.replace(/[{}"]/g, '').slice(0, 140), art: '', comments: [] };
+                (artistOn() ? `你会在 X 上发自己画的小画，想配图时 art 写一个画的主题词（如 ${artHint()}），不配图就留空；不要每条都配图。` : 'art 字段留空。') +
+                `\n只输出 JSON：{"text":"推文","art":"主题或空","comments":[{"name":"网名","handle":"英文id","type":"fan/hater/neutral","text":"评论"}]}`;
+            const ask = async (extra) => {
+                const raw = await llm(sys + rule + extra, `触发：${trigger}。你最近发过：${recent.join(' / ') || '无'}（不要重复，换新话题）\n请输出 JSON：`, prefill, extra ? '发推(重写)' : '发推');
+                let r = parseJSON(raw);
+                if (!r || !r.text) r = { text: raw.replace(/[{}"]/g, '').slice(0, 140), art: '', comments: [] };
+                r.text = deMd(String(r.text || ''));
+                return r;
+            };
+            const badT = r => !normT(r.text) || aiBad(r.text) || REFUSE_RE.test(r.text) || isRep(r.text, said);
+            j = await ask('');
+            if (badT(j)) { const j2 = await ask(REDO(isRep(j.text, said) ? '和以前发过的推文/说过的话重复了' : '出戏了')); if (!badT(j2)) j = j2; else throw new Error('这条和以前的推文重复了，再点一次'); }
         } catch (e) {
             if (S().offline && isCX()) { const f = pick(CX_FB.tweet); j = { text: f[0], art: f[1], comments: [] }; off = true; }
             else { if (manual) UI.tweetErr = shortErr(e); return; }
         }
-        let art = artistOn() ? fixArt(j.art) : '';
+        // 配图：主题匹配一张没发过的；有时不配图，有时随机配
+        let art = '';
+        if (artistOn()) { const want = String(j.art || '').trim(), r = Math.random(); if (want ? r < 0.85 : r < 0.4) art = pickArt(d, want); }
         const raw = Array.isArray(j.comments) ? j.comments.slice(0, 7).map(c => ({ id: uid(), who: fanFrom(c), text: String(c.text || '').trim().slice(0, 140), ts: Date.now(), likes: rnd(0, 60) })) : [];
-        let comments = dedupeComments(raw);
+        let comments = dedupeComments(raw, allComments(d));
         if (off && !comments.length) comments = fbComments(3);
         const t = { id: uid(), by: 'c', text: String(j.text).trim().slice(0, 280), img: art ? 'art:' + art : '', ts: Date.now(), likes: rnd(20, 800), rts: rnd(0, 60), views: rnd(800, 20000), liked: false, comments, off };
         d.tweets.push(t); if (d.tweets.length > 200) d.tweets.splice(0, d.tweets.length - 200);
@@ -571,21 +666,31 @@ async function flushReplies() {
         try {
             const blocks = jobs.map((j, i) => {
                 const th = j.tw.comments.filter(c => c.ts <= j.cm.ts).slice(-10).map(c => `${c.who.me === 'u' ? userName() : c.who.me === 'c' ? charName() + '(你)' : c.who.n}：${c.text}`).join('\n');
-                return `#${i + 1} 推文（${j.tw.by === 'c' ? '你发的' : userName() + '发的'}${j.tw.img ? '，附图：' + (ART_TAGS[j.tw.img.replace('art:', '')] || '图片') : ''}）：${j.tw.text}\n评论区：\n${th}\n→ 需要你回复 ${userName()} 的这条评论：「${j.cm.text}」`;
+                return `#${i + 1} 推文（${j.tw.by === 'c' ? '你发的' : userName() + '发的'}${j.tw.img ? '，附图：' + (artTag(j.tw.img.replace('art:', '')) || '图片') : ''}）：${j.tw.text}\n评论区：\n${th}\n→ 需要你回复 ${userName()} 的这条评论：「${j.cm.text}」`;
             }).join('\n\n');
             const { sys, prefill } = await baseSys(`你在 X（推特）评论区回复${userName()}。`, '评论回复', jobs.map(j => j.cm.text).join(' '));
             const raw = await llm(sys + `\n【评论回复】针对每条评论的具体内容认真接话（可以害羞、反驳、撒娇、自嘲，按人设来），1~3 句，不加名字前缀。只输出 JSON：{"replies":[{"n":1,"text":"回复"}]}`, blocks + '\n\n请输出 JSON：', prefill, '评论回复');
             const j = parseJSON(raw);
-            replies = j && Array.isArray(j.replies) ? j.replies : (jobs.length === 1 ? [{ n: 1, text: raw.split('\n').filter(Boolean)[0] }] : null);
+            const parse = (rw, jj) => jj && Array.isArray(jj.replies) ? jj.replies : (jobs.length === 1 ? [{ n: 1, text: rw.split('\n').filter(Boolean)[0] }] : null);
+            replies = parse(raw, j);
             if (!replies || !replies.length) throw new Error('API 没有返回内容');
+            const said = ownLines(d, 40);
+            const badR = r => { const t = deMd(r && r.text); return !normT(t) || aiBad(t) || REFUSE_RE.test(t) || isRep(t, said); };
+            if (replies.some(badR)) { // 只重写一次
+                try {
+                    const raw2 = await llm(sys + `\n【评论回复】针对每条评论的具体内容认真接话，1~3 句，不加名字前缀。只输出 JSON：{"replies":[{"n":1,"text":"回复"}]}` + REDO('有的回复和以前说过的话重复了或出戏了'), blocks + '\n\n请输出 JSON：', prefill, '评论回复(重写)');
+                    const r2 = parse(raw2, parseJSON(raw2)) || [];
+                    replies = jobs.map((_, i) => { const a = replies.find(x => Number(x.n) === i + 1) || replies[i]; if (!badR(a)) return { n: i + 1, text: a.text }; const b = r2.find(x => Number(x.n) === i + 1) || r2[i]; return { n: i + 1, text: b && !badR(b) ? b.text : '' }; });
+                } catch (e2) { replies = replies.map(r => badR(r) ? { n: r.n, text: '' } : r); }
+            }
         } catch (e) {
             if (S().offline && isCX()) { replies = jobs.map((_, i) => ({ n: i + 1, text: pick(CX_FB.reply) })); off = true; }
             else { jobs.forEach(j => { j.cm.pending = false; j.cm.err = shortErr(e); j.cm.errRaw = errText(e).slice(0, 600); }); save(); render(); return; }
         }
         for (let i = 0; i < jobs.length; i++) {
             const { tw, cm } = jobs[i]; const r = replies.find(x => Number(x.n) === i + 1) || replies[i];
-            const text = String(r && r.text || '').replace(/^["“「]|["”」]$/g, '').trim().slice(0, 200);
-            if (!text) { cm.pending = false; cm.err = '生成失败'; continue; }
+            const text = deMd(String(r && r.text || '').replace(/^["“「]|["”」]$/g, '')).slice(0, 200);
+            if (!text) { cm.pending = false; cm.err = '回复重复了，点重试'; continue; }
             await sleep(Math.max(600, typingDelay(text) - (i === 0 ? Date.now() - t0 : 0)));
             cm.pending = false;
             const idx = tw.comments.indexOf(cm);
@@ -610,7 +715,8 @@ async function genOnUserTweet(tw) {
         else { tw.err = shortErr(e); tw.errRaw = errText(e).slice(0, 600); }
         save(); render(); return;
     }
-    const cs = dedupeComments((Array.isArray(j.comments) ? j.comments : []).slice(0, 5).map(c => ({ id: uid(), who: fanFrom(c), text: String(c.text || '').trim(), ts: Date.now(), likes: rnd(0, 20) })), tw.comments);
+    const cs = dedupeComments((Array.isArray(j.comments) ? j.comments : []).slice(0, 5).map(c => ({ id: uid(), who: fanFrom(c), text: String(c.text || '').trim(), ts: Date.now(), likes: rnd(0, 20) })), allComments(D()));
+    if (j.char) { j.char = deMd(j.char); if (aiBad(j.char) || REFUSE_RE.test(j.char) || isRep(j.char, ownLines(D(), 40))) j.char = ''; }
     if (j.char) { await sleep(typingDelay(j.char)); cs.unshift({ id: uid(), who: { n: charDisp(), h: charHandle(), me: 'c' }, text: String(j.char).slice(0, 200), ts: Date.now(), likes: rnd(1, 30) }); notify('reply', charDisp() + ' 评论了你的推文', tw.id); }
     tw.pending = false; tw.comments.push(...cs); tw.likes += rnd(3, 60); tw.views += rnd(50, 900);
     save(); render();
@@ -751,7 +857,7 @@ function viewProfile(d) {
     const mine = d.tweets.filter(t => t.by === 'c').sort((a, b) => b.ts - a.ts);
     const banner = d.banner ? `style="background-image:url('${esc(d.banner)}')"` : (artistOn() ? `style="background-image:url('${artUrl('banner')}')"` : '');
     const ptab = UI.ptab || 'posts';
-    const gal = ptab === 'media' ? `<div class="xph-grid">${(artistOn() ? ART_LIST : []).map(n => `<img src="${artUrl(n)}" data-a="view" data-src="art:${n}" alt="">`).join('')}${mine.filter(t => t.img && !t.img.startsWith('art:')).map(t => `<img src="${esc(t.img)}" data-a="view" data-src="${esc(t.img)}" alt="">`).join('')}</div>${!artistOn() ? '<div class="xph-empty"><span>开启「画师模式」后这里会出现画廊。</span></div>' : ''}` : (mine.map(t => tweetHTML(t)).join('') || '<div class="xph-empty"><span>还没有发过推文</span></div>');
+    const gal = ptab === 'media' ? `<div class="xph-grid">${(artistOn() ? galleryList(d) : []).map(n => `<img src="${artUrl(n)}" data-a="view" data-src="art:${n}" alt="">`).join('')}${mine.filter(t => t.img && !t.img.startsWith('art:')).map(t => `<img src="${esc(t.img)}" data-a="view" data-src="${esc(t.img)}" alt="">`).join('')}</div>${!artistOn() ? '<div class="xph-empty"><span>开启「画师模式」后这里会出现画廊。</span></div>' : ''}` : (mine.map(t => tweetHTML(t)).join('') || '<div class="xph-empty"><span>还没有发过推文</span></div>');
     return barHTML(esc(charDisp()), true) + `<div class="xph-scroll">
         <div class="xph-banner" ${banner}></div>
         <div class="xph-prof"><div class="xph-pav">${avImg(charAv(), 'lg')}</div><button class="xph-btn ol xph-edit" data-a="editprof">编辑资料</button>
@@ -804,7 +910,7 @@ function viewCompose() {
     return `<div class="xph-bar"><button class="xph-ib" data-a="back">${ic('x')}</button><span class="xph-sp"></span><button class="xph-btn" data-a="post">发帖</button></div>
         <div class="xph-scroll"><div class="xph-cmp">${avImg(meAv())}<textarea id="xph-ct" placeholder="有什么新鲜事？">${esc(dr.text)}</textarea></div>
         <div class="xph-thumbs">${dr.imgs.map((s, i) => `<div><img src="${esc(imgSrc(s))}" alt=""><button data-a="rmimg" data-i="${i}">${ic('x')}</button></div>`).join('')}</div>
-        <div class="xph-g xph-lbl">从画廊选一张</div><div class="xph-pick">${ART_LIST.map(n => `<img src="${artUrl(n)}" data-a="pickart" data-n="${n}" title="${esc(ART_TAGS[n])}" alt="">`).join('')}</div></div>
+        <div class="xph-g xph-lbl">从画廊选一张</div><div class="xph-pick">${PICK_ART.map(n => `<img src="${artUrl(n)}" data-a="pickart" data-n="${n}" title="${esc(artTag(n))}" alt="" loading="lazy">`).join('')}</div></div>
         <div class="xph-ctool"><button class="xph-ib blue" data-a="upimg">${ic('img')}</button><span class="xph-sp"></span><span class="xph-g">${280 - (dr.text || '').length}</span></div>`;
 }
 function viewEdit(d) {
@@ -904,7 +1010,7 @@ function sheetHTML() {
         inner = `<div class="xph-reacts">${REACTS.map(r => `<button data-a="react" data-r="${r}" class="${m.react === r ? 'on' : ''}">${r}</button>`).join('')}</div>` +
             items.map(([k, i, n]) => `<button class="xph-si ${k === 'del' ? 'warn' : ''}" data-a="m_${k}">${ic(i)}<span>${n}</span></button>`).join('');
     } else if (sh.type === 'emoji') inner = `<div class="xph-emo">${EMOJIS.map(e => `<button data-a="emo" data-e="${e}">${e}</button>`).join('')}</div>`;
-    else if (sh.type === 'gif') inner = `<div class="xph-lbl">GIF · 画廊</div><div class="xph-pick">${ART_LIST.map(n => `<img src="${artUrl(n)}" data-a="sendart" data-n="${n}" alt="">`).join('')}</div>`;
+    else if (sh.type === 'gif') inner = `<div class="xph-lbl">GIF · 画廊</div><div class="xph-pick">${PICK_ART.map(n => `<img src="${artUrl(n)}" data-a="sendart" data-n="${n}" alt="" loading="lazy">`).join('')}</div>`;
     return `<div class="xph-sheetbg" data-a="closesheet"></div><div class="xph-sheet"><i class="xph-handle"></i>${inner}</div>`;
 }
 function drawerHTML() {
@@ -1273,9 +1379,30 @@ function onAIMessage() {
     autoTimer = setTimeout(fire, 60000);
 }
 
+/* 更新说明：每个版本只弹一次 */
+const CHANGELOG = [
+    '初雪的画库扩充到 300 多张手绘小画（雪、猫、海藻球、咖啡、深夜办公、城市夜景、雨伞、月亮、电车、信、礼物、圣诞、美食、植物、自画像……），每张配字都不一样',
+    '发过的画会记住（每个角色分开记），不会重复发；全部发完一轮才重新开始',
+    '有的推文不配图，配图也可能是随手挑的一张',
+    '私信、推文、评论不会再重复自己说过的话；重复了会自动重写一次（只多请求一次）',
+    '网友评论也会和已有评论去重',
+    '更像真人：不会提到 AI、模型、设定，不说客服腔；出戏的句子会被自动过滤，整段拒绝会重写一次',
+];
+function showChangelog() {
+    const s = S(); if (s.seenLog === VER || document.getElementById('xph-cl')) return;
+    const el = document.createElement('div'); el.id = 'xph-cl';
+    el.innerHTML = `<div class="xph-cl-box"><div class="xph-cl-h">${XLOGO}<b>角色小手机 · X 更新到 v${VER}</b></div><ul>${CHANGELOG.map(x => '<li>' + esc(x) + '</li>').join('')}</ul><button type="button" class="xph-cl-ok">知道了</button></div>`;
+    el.addEventListener('click', e => { if (e.target === el || e.target.closest('.xph-cl-ok')) { el.remove(); S().seenLog = VER; save(); } });
+    document.body.appendChild(el);
+}
+function galleryList(d) {
+    const posted = []; (d && d.tweets || []).forEach(t => { if (t && t.by === 'c' && t.img && t.img.startsWith('art:')) { const n = t.img.slice(4); if (!posted.includes(n)) posted.push(n); } });
+    return posted.reverse().concat(PICK_ART.filter(n => !posted.includes(n)).slice(0, Math.max(0, 24 - posted.length)));
+}
 function init() {
     if (document.getElementById('xph-root')) return;
     S(); buildRoot(); buildFab(); updFab();
+    setTimeout(() => { try { showChangelog(); } catch (e) { /* */ } }, 800);
     try { settingsPanel(); } catch (e) { /* */ }
     const c = ctx(); const ev = c.eventSource, et = c.event_types || c.eventTypes || {};
     // 防止重复注册（脚本被重新加载时先移除旧监听）
@@ -1289,6 +1416,6 @@ function init() {
     };
     if (ev) for (const k in NH) if (et[k]) ev.on(et[k], NH[k]);
     window.__xphHandlers = NH;
-    window.XPhone = { open: () => openPhone(true), close: () => openPhone(false), tweet: () => genTweet('手动'), _ui: UI, _q: Q, _gen: GEN, log: () => logText(), version: VER };
+    window.XPhone = { open: () => openPhone(true), close: () => openPhone(false), tweet: () => genTweet('手动'), _pickArt: pickArt, _check: checkLines, _artCount: CHAR_ART.length, _ui: UI, _q: Q, _gen: GEN, log: () => logText(), version: VER };
 }
 if (window.jQuery) jQuery(init); else if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
